@@ -735,6 +735,23 @@ public partial class MainWindow : Window
         RulersButton.Opacity = Surface.ShowRulers ? 1 : 0.5;
     }
 
+    /// <summary>
+    /// Switches to the canvas whose tab was pressed. The tabs never take the keyboard away from the
+    /// canvas, and a list item that cannot take the keyboard does not select itself when clicked.
+    /// </summary>
+    private void Tabs_PreviewMouseLeftButtonDown(object sender, MouseButtonEventArgs e)
+    {
+        for (var o = e.OriginalSource as DependencyObject; o != null && o != Tabs; o = VisualTreeHelper.GetParent(o))
+        {
+            if (o is ButtonBase) return; // the tab's close button
+            if (o is ListBoxItem { DataContext: CanvasDocument document })
+            {
+                Workspace.Active = document;
+                return;
+            }
+        }
+    }
+
     private void Tabs_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
     {
         var scroller = (ScrollViewer)sender;

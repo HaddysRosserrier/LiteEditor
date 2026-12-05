@@ -152,6 +152,7 @@
                 </StackPanel>
                 <ListBox x:Name="Tabs" ItemsSource="{Binding Documents}" SelectedItem="{Binding Active}"
                          ItemContainerStyle="{StaticResource TabItemStyle}" Focusable="False"
+                         PreviewMouseLeftButtonDown="Tabs_PreviewMouseLeftButtonDown"
                          Background="Transparent" BorderThickness="0" Padding="0"
                          ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Hidden">
                     <ListBox.Template>
