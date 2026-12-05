@@ -1,0 +1,43 @@
+<Window x:Class="LiteEditor.ExportWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Style="{StaticResource BaseWindow}"
+        Title="Export" Width="430" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+    <StackPanel Margin="20">
+        <TextBlock Style="{StaticResource Heading}" Text="Format" />
+        <ComboBox x:Name="FormatBox" SelectionChanged="Format_SelectionChanged" AutomationProperties.Name="Format" />
+        <TextBlock x:Name="FormatText" Style="{StaticResource Muted}" Margin="0,8,0,0" />
+
+        <StackPanel x:Name="QualityPanel" Margin="0,12,0,0">
+            <DockPanel>
+                <TextBlock x:Name="QualityText" DockPanel.Dock="Right" />
+                <TextBlock Text="JPEG quality" />
+            </DockPanel>
+            <Slider x:Name="QualitySlider" Minimum="50" Maximum="100" Value="100" SmallChange="1" LargeChange="5"
+                    IsSnapToTickEnabled="True" TickFrequency="1" Margin="0,6,0,0" ValueChanged="Quality_ValueChanged"
+                    AutomationProperties.Name="JPEG quality" />
+        </StackPanel>
+
+        <TextBlock Style="{StaticResource Heading}" Text="Resolution" Margin="0,20,0,10" />
+        <RadioButton x:Name="FullDetailRadio" Checked="Resolution_Checked">
+            <StackPanel>
+                <TextBlock x:Name="FullDetailTitle" />
+                <TextBlock x:Name="FullDetailText" Style="{StaticResource Muted}" FontSize="12" />
+            </StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="CanvasSizeRadio" Checked="Resolution_Checked" Margin="0,12,0,0">
+            <StackPanel>
+                <TextBlock x:Name="CanvasSizeTitle" />
+                <TextBlock x:Name="CanvasSizeText" Style="{StaticResource Muted}" FontSize="12" />
+            </StackPanel>
+        </RadioButton>
+
+        <TextBlock x:Name="ProblemText" Foreground="#FFB86B" TextWrapping="Wrap" Margin="0,14,0,0" Visibility="Collapsed" />
+
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,24,0,0">
+            <Button Content="Cancel" IsCancel="True" Margin="0,0,8,0" Padding="16,7" />
+            <Button x:Name="SaveButton" Style="{StaticResource AccentButton}" Content="Save as…" IsDefault="True" Click="Save_Click" />
+        </StackPanel>
+    </StackPanel>
+</Window>

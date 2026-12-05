@@ -1,0 +1,25 @@
+<Project Sdk="WixToolset.Sdk/5.0.2">
+  <!--
+    Builds the Windows installer: dotnet build installer -c Release
+    It publishes the app first, then packs it into bin\Release\LiteEditor-Setup.msi.
+  -->
+  <PropertyGroup>
+    <OutputName>LiteEditor-Setup</OutputName>
+    <Platform>x64</Platform>
+    <InstallerPlatform>x64</InstallerPlatform>
+    <!-- Warns about replacing the same version, which Package.wxs allows on purpose. -->
+    <SuppressIces>ICE61</SuppressIces>
+    <AppDir>$(MSBuildThisFileDirectory)obj\app\</AppDir>
+    <DefineConstants>AppDir=$(AppDir);AssetsDir=$(MSBuildThisFileDirectory)..\src\LiteEditor\Assets\</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="WixToolset.Netfx.wixext" Version="5.0.2" />
+  </ItemGroup>
+
+  <Target Name="PublishApp" BeforeTargets="BeforeBuild">
+    <RemoveDir Directories="$(AppDir)" />
+    <!-- No backslash before the closing quote, or it would escape the quote. -->
+    <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\src\LiteEditor\LiteEditor.csproj&quot; -c Release -o &quot;$(MSBuildThisFileDirectory)obj\app&quot; -p:DebugType=none" />
+  </Target>
+</Project>

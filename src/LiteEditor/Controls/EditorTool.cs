@@ -1,0 +1,95 @@
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using LiteEditor.Models;
+
+namespace LiteEditor.Controls;
+
+/// <summary>Something that takes over the mouse. While it is active, the selection is not shown.</summary>
+public abstract class EditorTool(CanvasDocument document)
+{
+    public CanvasDocument Document { get; } = document;
+
+    /// <summary>Raised when the tool looks different, for the editor and the side panel.</summary>
+    public event EventHandler? Changed;
+
+    /// <summary>Text to show beside the pointer during a drag.</summary>
+    public virtual string? Tip => null;
+
+    /// <summary>False once the tool has nothing left to work on, and the editor then puts it away.</summary>
+    public virtual bool IsValid => true;
+
+    /// <summary>A layer that the tool draws itself, so the editor leaves it out.</summary>
+    public virtual Layer? OwnLayer => null;
+
+    /// <summary>
+    /// Converts the tool's own coordinates to screen positions. The other methods receive this
+    /// matrix as <c>toScreen</c>. Canvas coordinates unless a tool says otherwise.
+    /// </summary>
+    public virtual Matrix ToScreen(Matrix canvasToScreen) => canvasToScreen;
+
+    public abstract void Draw(DrawingContext dc, Matrix toScreen);
+
+    /// <summary>Returns true to start a drag.</summary>
+    public abstract bool PointerDown(Point screen, Matrix toScreen, ModifierKeys modifiers, int clickCount);
+
+    public virtual void PointerMove(Point screen, Matrix toScreen, ModifierKeys modifiers) { }
+
+    public virtual void PointerUp(bool cancelled) { }
+
+    public abstract Cursor CursorAt(Point screen, Matrix toScreen);
+
+    /// <summary>Called after the document has changed for any reason, including undo.</summary>
+    public virtual void OnDocumentEdited() { }
+
+    /// <summary>Called once, when the tool is put away.</summary>
+    public virtual void Close(bool apply) { }
+
+    protected void RaiseChanged() => Changed?.Invoke(this, EventArgs.Empty);
+
+    protected static Point ToPixels(Point screen, Matrix toScreen)
+    {
+        toScreen.Invert();
+        return toScreen.Transform(screen);
+    }
+
+    protected static Point[] Outline(Rect area, Matrix toScreen)
+    {
+        Point[] corners = [area.TopLeft, area.TopRight, area.BottomRight, area.BottomLeft];
+        toScreen.Transform(corners);
+        return corners;
+    }
+}
+
+/// <summary>
+/// A tool that works on one photo, in photo pixels. While it is active that photo is drawn by the
+/// tool, on top of the others.
+/// </summary>
+public abstract class PhotoTool(CanvasDocument document, PhotoLayer layer) : EditorTool(document)
+{
+    private readonly Guid _layerId = layer.Id;
+
+    /// <summary>The photo as it is now, or null once it is gone or no longer selected.</summary>
+    public PhotoLayer? Layer => Document.SelectedLayer is PhotoLayer l && l.Id == _layerId ? l : null;
+
+    public override bool IsValid => Layer != null;
+
+    public override Layer? OwnLayer => Layer;
+
+    /// <summary>Photo pixels to screen.</summary>
+    public override Matrix ToScreen(Matrix canvasToScreen)
+    {
+        if (Layer is not { } layer) return canvasToScreen;
+        var m = layer.PixelsToCanvas;
+        m.Append(canvasToScreen);
+        return m;
+    }
+
+    public sealed override void Draw(DrawingContext dc, Matrix toScreen)
+    {
+        if (Layer is { } layer) Draw(dc, layer, toScreen);
+    }
+
+    /// <param name="toScreen">Converts photo pixels to screen positions.</param>
+    public abstract void Draw(DrawingContext dc, PhotoLayer layer, Matrix toScreen);
+}

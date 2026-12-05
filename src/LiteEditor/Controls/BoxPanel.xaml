@@ -1,0 +1,55 @@
+<UserControl x:Class="LiteEditor.Controls.BoxPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LiteEditor.Controls">
+    <UserControl.Resources>
+        <BooleanToVisibilityConverter x:Key="VisibleIf" />
+    </UserControl.Resources>
+    <!-- The data context is the CanvasDocument. -->
+    <StackPanel>
+        <TextBox x:Name="TextField" Text="{Binding BoxText, UpdateSourceTrigger=PropertyChanged}" LostFocus="Text_LostFocus"
+                 AcceptsReturn="True" TextWrapping="Wrap" Height="80" VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Text" />
+
+        <ComboBox x:Name="FontBox" DropDownClosed="Choice_Made" SelectedItem="{Binding BoxFont}" Tag="Font not installed" Margin="0,8,0,0" AutomationProperties.Name="Font" />
+        <DockPanel Margin="0,8,0,0">
+            <TextBox Text="{Binding BoxFontSize}" Width="58" DockPanel.Dock="Left" ToolTip="Text size (px)" AutomationProperties.Name="Text size" />
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                <ToggleButton Style="{StaticResource Chip}" Click="Choice_Made" IsChecked="{Binding BoxBold}" Content="&#xE8DD;" ToolTip="Bold" AutomationProperties.Name="Bold" />
+                <ToggleButton Style="{StaticResource Chip}" Click="Choice_Made" IsChecked="{Binding BoxItalic}" Content="&#xE8DB;" ToolTip="Italic" AutomationProperties.Name="Italic" />
+                <Rectangle Width="1" Margin="5,5" Fill="{StaticResource LineBrush}" />
+                <RadioButton Style="{StaticResource Chip}" Click="Choice_Made" IsChecked="{Binding BoxAlignLeft}" Content="&#xE8E4;" ToolTip="Align left" AutomationProperties.Name="Align left" />
+                <RadioButton Style="{StaticResource Chip}" Click="Choice_Made" IsChecked="{Binding BoxAlignCenter}" Content="&#xE8E3;" ToolTip="Centre" AutomationProperties.Name="Centre" />
+                <RadioButton Style="{StaticResource Chip}" Click="Choice_Made" IsChecked="{Binding BoxAlignRight}" Content="&#xE8E2;" ToolTip="Align right" AutomationProperties.Name="Align right" />
+            </StackPanel>
+        </DockPanel>
+
+        <UniformGrid Columns="2" Margin="0,10,-8,0">
+            <StackPanel Margin="0,0,8,0">
+                <TextBlock Style="{StaticResource FieldLabel}" Text="Text colour" />
+                <controls:ColorButton x:Name="TextColorButton" Color="{Binding BoxTextColor}" Committed="Color_Committed" AutomationProperties.Name="Text colour" />
+            </StackPanel>
+            <StackPanel Margin="0,0,8,0">
+                <TextBlock Style="{StaticResource FieldLabel}" Text="Shape" />
+                <ComboBox x:Name="ShapeBox" DropDownClosed="Choice_Made" SelectedValuePath="Shape" SelectedValue="{Binding BoxShape}" AutomationProperties.Name="Shape" />
+            </StackPanel>
+        </UniformGrid>
+
+        <UniformGrid Columns="3" Margin="0,10,-8,0" Visibility="{Binding BoxHasShape, Converter={StaticResource VisibleIf}}">
+            <StackPanel Margin="0,0,8,0">
+                <TextBlock Style="{StaticResource FieldLabel}" Text="Fill" />
+                <controls:ColorButton x:Name="FillButton" Color="{Binding BoxFill}" Committed="Color_Committed" AutomationProperties.Name="Fill colour" />
+            </StackPanel>
+            <StackPanel Margin="0,0,8,0">
+                <TextBlock Style="{StaticResource FieldLabel}" Text="Outline" />
+                <controls:ColorButton x:Name="OutlineButton" Color="{Binding BoxOutline}" Committed="Color_Committed" AutomationProperties.Name="Outline colour" />
+            </StackPanel>
+            <StackPanel Margin="0,0,8,0">
+                <TextBlock Style="{StaticResource FieldLabel}" Text="Line (px)" />
+                <TextBox Text="{Binding BoxOutlineWidth}" Height="30" AutomationProperties.Name="Outline width" />
+            </StackPanel>
+        </UniformGrid>
+
+        <TextBlock Style="{StaticResource Muted}" FontSize="12" Margin="0,10,0,14"
+                   Text="Double-click it on the canvas to edit the text. Drag a side to resize the box, or hold Shift on a corner to scale the text too." />
+    </StackPanel>
+</UserControl>

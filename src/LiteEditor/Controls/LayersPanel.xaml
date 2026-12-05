@@ -1,0 +1,59 @@
+<UserControl x:Class="LiteEditor.Controls.LayersPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LiteEditor.Controls">
+    <StackPanel Margin="16,0,16,16">
+        <Rectangle Height="1" Fill="{StaticResource LineBrush}" Margin="0,0,0,16" />
+        <DockPanel Margin="0,0,0,6">
+            <Button DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Padding="7,3" Margin="0,-4,-6,0" Focusable="False"
+                    Click="AddMask_Click" AutomationProperties.Name="Add a mask layer"
+                    ToolTip="Add a mask layer: draw and fill on it without changing anything underneath (M)">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE710;" FontSize="11" Margin="0,0,6,0" />
+                    <TextBlock Text="Mask" />
+                </StackPanel>
+            </Button>
+            <TextBlock Style="{StaticResource Heading}" Text="Layers" Margin="0" />
+        </DockPanel>
+
+        <TextBlock x:Name="EmptyText" Style="{StaticResource Muted}" FontSize="12" Text="Nothing on this canvas yet." Visibility="Collapsed" />
+        <ItemsControl x:Name="List" Focusable="False">
+            <ItemsControl.ItemTemplate>
+                <DataTemplate DataType="{x:Type controls:LayerRow}">
+                    <Border x:Name="Row" CornerRadius="4" Padding="2,1,8,1" Background="Transparent"
+                            MouseLeftButtonDown="Row_MouseLeftButtonDown" ToolTip="{Binding Tip}">
+                        <DockPanel>
+                            <Button x:Name="Eye" Style="{StaticResource ToolButton}" Padding="7,5" Margin="0" Focusable="False"
+                                    Click="Eye_Click" ToolTip="Hide (H)" AutomationProperties.Name="Hide or show">
+                                <!-- A slash over the eye when hidden; not every Windows has a crossed-out eye in its icon font. -->
+                                <Grid>
+                                    <TextBlock x:Name="EyeIcon" Style="{StaticResource Icon}" Text="&#xE890;" FontSize="13" />
+                                    <Line x:Name="EyeSlash" X1="1" Y1="12" X2="13" Y2="0" StrokeThickness="1.4" Visibility="Collapsed"
+                                          Stroke="{Binding Foreground, ElementName=EyeIcon}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Grid>
+                            </Button>
+                            <TextBlock x:Name="KindIcon" Style="{StaticResource Icon}" Text="{Binding Icon}" FontSize="13" Margin="4,0,8,0"
+                                       Foreground="{StaticResource MutedBrush}" />
+                            <TextBlock x:Name="NameText" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        </DockPanel>
+                    </Border>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Selected}" Value="True">
+                            <Setter TargetName="Row" Property="Background" Value="{StaticResource HoverBrush}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding IsMask}" Value="True">
+                            <Setter TargetName="KindIcon" Property="Foreground" Value="{StaticResource AccentBrush}" />
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Hidden}" Value="True">
+                            <Setter TargetName="EyeSlash" Property="Visibility" Value="Visible" />
+                            <Setter TargetName="EyeIcon" Property="Foreground" Value="{StaticResource MutedBrush}" />
+                            <Setter TargetName="Eye" Property="ToolTip" Value="Show (H)" />
+                            <Setter TargetName="NameText" Property="Foreground" Value="{StaticResource MutedBrush}" />
+                            <Setter TargetName="KindIcon" Property="Opacity" Value="0.5" />
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </StackPanel>
+</UserControl>

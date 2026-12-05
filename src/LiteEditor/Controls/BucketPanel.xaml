@@ -1,0 +1,25 @@
+<UserControl x:Class="LiteEditor.Controls.BucketPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LiteEditor.Controls">
+    <StackPanel Margin="16">
+        <TextBlock Style="{StaticResource Heading}" Text="Fill bucket" />
+        <TextBlock Style="{StaticResource Muted}"
+                   Text="Click to fill: the background, a box, a pen line, a shape closed in by pen lines, or an area of similar colour in a photo." />
+
+        <TextBlock Style="{StaticResource FieldLabel}" Text="Colour" Margin="0,14,0,3" />
+        <controls:ColorButton x:Name="ColorBox" Committed="Color_Committed" AutomationProperties.Name="Fill colour" />
+        <DockPanel Margin="0,14,0,0">
+            <TextBlock x:Name="ToleranceText" DockPanel.Dock="Right" />
+            <TextBlock Text="Tolerance in photos" />
+        </DockPanel>
+        <Slider x:Name="ToleranceSlider" Minimum="0" SmallChange="1" LargeChange="8" IsSnapToTickEnabled="True" TickFrequency="1"
+                IsMoveToPointEnabled="True" Margin="0,5,0,0" ValueChanged="Tolerance_Changed" AutomationProperties.Name="Tolerance"
+                ToolTip="How different a colour in a photo may be and still be filled" />
+        <TextBlock x:Name="MessageText" Style="{StaticResource Muted}" Margin="0,10,0,0" MinHeight="18" />
+
+        <Button Content="Done" Margin="0,8,0,0" Click="Done_Click" ToolTip="Enter" />
+        <TextBlock Style="{StaticResource Muted}" FontSize="12" Margin="0,18,0,0"
+                   Text="Paint on a photo never changes the photo itself: undo takes it away again, and it moves along with the photo. With a mask layer selected, everything is filled on the mask instead, and the layers underneath stay exactly as they are." />
+    </StackPanel>
+</UserControl>

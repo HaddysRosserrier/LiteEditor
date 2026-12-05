@@ -1,0 +1,82 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:netfx="http://wixtoolset.org/schemas/v4/wxs/netfx">
+
+  <!-- The upgrade code must never change, so that a new version replaces the old one. -->
+  <Package Name="LiteEditor" Manufacturer="LiteEditor" Version="!(bind.FileVersion.LiteEditorExe)"
+           UpgradeCode="4d5a386a-27f4-4051-a1cd-40df8a437120" Scope="perMachine" Compressed="yes">
+
+    <!-- Same version too, so that installing a rebuilt installer does not leave two entries in Settings > Apps. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes" DowngradeErrorMessage="A newer version of LiteEditor is already installed." />
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="LiteEditor.ico" SourceFile="$(AssetsDir)LiteEditor.ico" />
+    <Property Id="ARPPRODUCTICON" Value="LiteEditor.ico" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <!-- LiteEditor needs the .NET Desktop Runtime, version 9 or newer. -->
+    <netfx:DotNetCompatibilityCheck Property="DOTNETDESKTOP" RuntimeType="desktop" Platform="x64" Version="9.0.0" RollForward="major" />
+    <CustomAction Id="NeedsDotNet" Error="LiteEditor needs the .NET Desktop Runtime 9 or newer (x64). Download it from https://dotnet.microsoft.com/download/dotnet, install it, and then run this installer again." />
+    <InstallUISequence>
+      <Custom Action="NeedsDotNet" After="Wix4NetFxDotNetCompatibilityCheck_X64" Condition="NOT Installed AND DOTNETDESKTOP &lt;&gt; &quot;0&quot;" />
+    </InstallUISequence>
+    <InstallExecuteSequence>
+      <Custom Action="NeedsDotNet" After="Wix4NetFxDotNetCompatibilityCheck_X64" Condition="NOT Installed AND DOTNETDESKTOP &lt;&gt; &quot;0&quot;" />
+    </InstallExecuteSequence>
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="LiteEditor" />
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <ComponentGroupRef Id="AppFiles" />
+    </Feature>
+  </Package>
+
+  <Fragment>
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Component Id="LiteEditorExe">
+        <File Id="LiteEditorExe" Source="$(AppDir)LiteEditor.exe" KeyPath="yes">
+          <Shortcut Id="StartMenuShortcut" Directory="ProgramMenuFolder" Name="LiteEditor" Description="Lightweight photo editor"
+                    WorkingDirectory="INSTALLFOLDER" Icon="LiteEditor.ico" Advertise="yes" />
+          <Shortcut Id="DesktopShortcut" Directory="DesktopFolder" Name="LiteEditor" Description="Lightweight photo editor"
+                    WorkingDirectory="INSTALLFOLDER" Icon="LiteEditor.ico" Advertise="yes" />
+        </File>
+
+        <!-- Saved canvases open in LiteEditor and show its icon. -->
+        <ProgId Id="LiteEditor.Canvas" Description="LiteEditor canvas" Icon="LiteEditorExe" IconIndex="0" Advertise="no">
+          <Extension Id="lite" ContentType="application/x-liteeditor">
+            <Verb Id="open" Command="Open" TargetFile="LiteEditorExe" Argument="&quot;%1&quot;" />
+          </Extension>
+        </ProgId>
+
+        <!-- Listed under "Open with" for photos, without taking over what opens them by default. -->
+        <RegistryKey Root="HKLM" Key="Software\Classes\Applications\LiteEditor.exe">
+          <RegistryValue Name="FriendlyAppName" Value="LiteEditor" Type="string" />
+          <RegistryValue Key="shell\open\command" Value="&quot;[#LiteEditorExe]&quot; &quot;%1&quot;" Type="string" />
+          <RegistryKey Key="SupportedTypes">
+            <RegistryValue Name=".jpg" Value="" Type="string" />
+            <RegistryValue Name=".jpeg" Value="" Type="string" />
+            <RegistryValue Name=".png" Value="" Type="string" />
+            <RegistryValue Name=".webp" Value="" Type="string" />
+            <RegistryValue Name=".bmp" Value="" Type="string" />
+            <RegistryValue Name=".gif" Value="" Type="string" />
+            <RegistryValue Name=".tif" Value="" Type="string" />
+            <RegistryValue Name=".tiff" Value="" Type="string" />
+            <RegistryValue Name=".heic" Value="" Type="string" />
+            <RegistryValue Name=".avif" Value="" Type="string" />
+            <RegistryValue Name=".lite" Value="" Type="string" />
+          </RegistryKey>
+        </RegistryKey>
+        <?foreach ext in .jpg;.jpeg;.png;.webp;.bmp;.gif;.tif;.tiff;.heic;.avif?>
+        <RegistryValue Root="HKLM" Key="Software\Classes\$(ext)\OpenWithList\LiteEditor.exe" Value="" Type="string" />
+        <?endforeach?>
+      </Component>
+
+      <!-- Everything else the app needs. Debug symbols are left out. -->
+      <Files Include="$(AppDir)**" >
+        <Exclude Files="$(AppDir)LiteEditor.exe" />
+        <Exclude Files="$(AppDir)**\*.pdb" />
+      </Files>
+    </ComponentGroup>
+  </Fragment>
+</Wix>

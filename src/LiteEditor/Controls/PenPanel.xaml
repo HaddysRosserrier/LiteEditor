@@ -1,0 +1,34 @@
+<UserControl x:Class="LiteEditor.Controls.PenPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LiteEditor.Controls">
+    <UserControl.Resources>
+        <Style x:Key="Mode" TargetType="RadioButton" BasedOn="{StaticResource Chip}">
+            <Setter Property="Width" Value="Auto" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="Focusable" Value="False" />
+        </Style>
+    </UserControl.Resources>
+    <StackPanel Margin="16">
+        <TextBlock Style="{StaticResource Heading}" Text="Pen" />
+        <UniformGrid Columns="2" Margin="0,0,-8,0">
+            <RadioButton x:Name="DrawButton" Style="{StaticResource Mode}" Content="Draw" Click="Mode_Click" ToolTip="Draw lines (E switches)" />
+            <RadioButton x:Name="EraseButton" Style="{StaticResource Mode}" Content="Erase" Click="Mode_Click" ToolTip="Remove whole lines and filled areas from the selected drawing or mask layer (E switches)" />
+        </UniformGrid>
+
+        <TextBlock Style="{StaticResource FieldLabel}" Text="Colour" Margin="0,14,0,3" />
+        <controls:ColorButton x:Name="ColorBox" Committed="Color_Committed" AutomationProperties.Name="Pen colour" />
+        <DockPanel Margin="0,14,0,0">
+            <TextBlock x:Name="SizeText" DockPanel.Dock="Right" />
+            <TextBlock Text="Size" />
+        </DockPanel>
+        <Slider x:Name="SizeSlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10" IsMoveToPointEnabled="True"
+                Margin="0,5,0,0" ValueChanged="Size_Changed" AutomationProperties.Name="Pen size" ToolTip="Line width in canvas pixels" />
+
+        <Button Content="Done" Margin="0,18,0,0" Click="Done_Click" ToolTip="Enter" />
+        <TextBlock Style="{StaticResource Muted}" FontSize="12" Margin="0,18,0,0"
+                   Text="Draw on the canvas. Hold Shift for a straight line. Lines go into the drawing or mask layer selected under Layers. Otherwise everything you draw before pressing Done becomes a new drawing, which you can then move, resize and rotate. To fill a closed shape, use the fill bucket." />
+    </StackPanel>
+</UserControl>

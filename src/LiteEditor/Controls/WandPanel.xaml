@@ -1,0 +1,34 @@
+<UserControl x:Class="LiteEditor.Controls.WandPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Margin="16">
+        <TextBlock Style="{StaticResource Heading}" Text="Magic wand" />
+        <TextBlock Style="{StaticResource Muted}" Text="Click a colour in the photo to select it. Shift-click adds more, Alt-click takes away." />
+
+        <DockPanel Margin="0,16,0,0">
+            <TextBlock x:Name="ToleranceText" DockPanel.Dock="Right" />
+            <TextBlock Text="Tolerance" />
+        </DockPanel>
+        <Slider x:Name="ToleranceSlider" Minimum="0" SmallChange="1" LargeChange="8" IsSnapToTickEnabled="True" TickFrequency="1"
+                IsMoveToPointEnabled="True" Margin="0,5,0,0" ValueChanged="Setting_Changed" AutomationProperties.Name="Tolerance"
+                ToolTip="How different a colour may be and still be selected" />
+        <CheckBox x:Name="ConnectedBox" Content="Connected areas only" Margin="0,12,0,0" Click="Connected_Click"
+                  ToolTip="Turn off to select the colour everywhere in the photo" />
+        <DockPanel Margin="0,14,0,0">
+            <TextBlock x:Name="SoftnessText" DockPanel.Dock="Right" />
+            <TextBlock Text="Soft edge" />
+        </DockPanel>
+        <Slider x:Name="SoftnessSlider" Minimum="0" SmallChange="1" LargeChange="1" IsSnapToTickEnabled="True" TickFrequency="1"
+                IsMoveToPointEnabled="True" Margin="0,5,0,0" ValueChanged="Setting_Changed" AutomationProperties.Name="Soft edge"
+                ToolTip="How gradually the photo fades along a cut. Use 0 for small or very fine shapes." />
+
+        <Button x:Name="RemoveButton" Style="{StaticResource AccentButton}" Content="Remove selected" Margin="0,18,0,0" Click="Remove_Click" ToolTip="Delete" />
+        <Button x:Name="KeepButton" Content="Keep only selected" Margin="0,8,0,0" Click="Keep_Click" />
+        <Button x:Name="ClearButton" Content="Clear selection" Margin="0,8,0,0" Click="Clear_Click" ToolTip="Esc" />
+        <TextBlock x:Name="MessageText" Style="{StaticResource Muted}" Margin="0,10,0,0" MinHeight="18" />
+
+        <Rectangle Height="1" Fill="{StaticResource LineBrush}" Margin="0,8,0,16" />
+        <Button x:Name="RestoreButton" Content="Bring back everything" Click="Restore_Click" ToolTip="Undo every cut made in this photo. The crop stays." />
+        <Button Content="Done" Margin="0,8,0,0" Click="Done_Click" ToolTip="Enter" />
+    </StackPanel>
+</UserControl>

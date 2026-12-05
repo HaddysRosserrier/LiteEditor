@@ -1,0 +1,19 @@
+<UserControl x:Class="LiteEditor.Controls.CropPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <StackPanel Margin="16">
+        <TextBlock Style="{StaticResource Heading}" Text="Crop photo" />
+        <TextBlock x:Name="SizeText" />
+        <TextBlock Style="{StaticResource FieldLabel}" Text="Shape" Margin="0,14,0,3" />
+        <ComboBox x:Name="RatioBox" SelectionChanged="Ratio_SelectionChanged" DropDownClosed="Ratio_DropDownClosed" AutomationProperties.Name="Shape" />
+        <Button Content="Show whole photo" Margin="0,14,0,0" Click="Whole_Click" />
+        <Button x:Name="TrimButton" Content="Trim to cut-out" Margin="0,8,0,0" Click="Trim_Click"
+                ToolTip="Shrink the frame to what is left after using the magic wand" />
+        <UniformGrid Columns="2" Margin="0,20,-8,0">
+            <Button Content="Cancel" Margin="0,0,8,0" Click="Cancel_Click" ToolTip="Esc" />
+            <Button Style="{StaticResource AccentButton}" Content="Crop" Padding="12,6" Margin="0,0,8,0" Click="Apply_Click" ToolTip="Enter" />
+        </UniformGrid>
+        <TextBlock Style="{StaticResource Muted}" FontSize="12" Margin="0,18,0,0"
+                   Text="Drag the frame, its edges or its corners. Hold Shift to keep its shape. Cropping hides the rest of the photo and never deletes it, so you can come back and change it." />
+    </StackPanel>
+</UserControl>
