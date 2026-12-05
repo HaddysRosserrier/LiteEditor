@@ -38,7 +38,7 @@ public static class Bucket
                         document.Apply(document.WithLayer(drawing.WithStrokeColor(line, color)));
                         return null;
                     }
-                    if (drawing.FillAt(point) is { } filled)
+                    if (drawing.FillAt(point) is { } filled && drawing.Fills[filled] is AreaFill)
                     {
                         document.Apply(document.WithLayer(drawing.WithFillColor(filled, color)));
                         return null;
@@ -78,7 +78,8 @@ public static class Bucket
             Change(mask.WithStrokeColor(line, color));
             return null;
         }
-        if (mask.FillAt(point) is { } filled)
+        // Brushed pixels have no one colour to change, so a new fill goes over them.
+        if (mask.FillAt(point) is { } filled && mask.Fills[filled] is AreaFill)
         {
             Change(mask.WithFillColor(filled, color));
             return null;

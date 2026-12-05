@@ -1,0 +1,286 @@
+using System.IO;
+using System.IO.Compression;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using LiteEditor.Controls;
+using LiteEditor.Imaging;
+using LiteEditor.Models;
+using static LiteEditor.Tests.TestImages;
+
+namespace LiteEditor.Tests;
+
+/// <summary>The brush: paint, smudge and clone.</summary>
+[Collection(PenSettings.Name)]
+public class BrushTests
+{
+    private const uint Red = 0xFFFF0000, Blue = 0xFF0000FF;
+
+    private static uint PixelAt(CanvasState state, double x, double y) =>
+        Crop(CanvasRenderer.Render(state, 1), (int)x, (int)y, 1, 1)[0];
+
+    private static void Stroke(BrushTool tool, params Point[] points)
+    {
+        Assert.True(tool.PointerDown(points[0], Matrix.Identity, ModifierKeys.None, 1));
+        foreach (var p in points[1..]) tool.PointerMove(p, Matrix.Identity, ModifierKeys.None);
+        tool.PointerUp(cancelled: false);
+    }
+
+    /// <summary>A 200 × 100 canvas that is one photo: red on the left half, blue on the right.</summary>
+    private static CanvasDocument RedAndBlue()
+    {
+        var pixels = new uint[200 * 100];
+        for (var i = 0; i < pixels.Length; i++) pixels[i] = i % 200 < 100 ? Red : Blue;
+        return CanvasDocument.FromPhoto(new LoadedPhoto("p", FromPixels(pixels, 200, 100)));
+    }
+
+    private static DrawingLayer Mask(CanvasDocument document) =>
+        Assert.IsType<DrawingLayer>(document.State.Layers.Single(l => l is DrawingLayer { IsMask: true }));
+
+    [Fact]
+    public void Smudging_drags_colour_onto_a_new_mask_and_leaves_the_photo_alone()
+    {
+        var document = RedAndBlue();
+        var photo = document.State.Layers[0];
+        var before = Pixels(CanvasRenderer.Render(document.State, 1));
+
+        Stroke(new BrushTool(document, BrushMode.Smudge) { Size = 20, Strength = 0.9 },
+            new(85, 50), new(95, 50), new(105, 50), new(115, 50), new(125, 50));
+
+        Assert.Same(photo, document.State.Layers[0]);
+        var mask = Mask(document);
+        Assert.Same(mask, document.SelectedLayer);
+        Assert.IsType<ImagePatch>(Assert.Single(mask.Fills));
+
+        var dragged = PixelAt(document.State, 120, 50);
+        Assert.True((dragged >> 16 & 255) > 120, $"red was carried into the blue: {dragged:X8}");
+        Assert.Equal(Blue, PixelAt(document.State, 120, 20)); // outside the brush
+        Assert.Equal(Blue, PixelAt(document.State, 180, 50));
+
+        // Outside the brush nothing changes at all, so hiding the mask gives the same picture there.
+        var after = Pixels(CanvasRenderer.Render(document.State, 1));
+        for (var y = 0; y < 100; y++)
+            for (var x = 0; x < 200; x++)
+                if (Math.Abs(y - 50) > 11 || x < 73 || x > 137) Assert.Equal(before[y * 200 + x], after[y * 200 + x]);
+
+        document.ToggleHidden(Mask(document));
+        Assert.Equal(0, MaxChannelDifference(before, Pixels(CanvasRenderer.Render(document.State, 1))));
+        document.Undo();
+        document.Undo();
+        Assert.Single(document.State.Layers); // the new mask goes with the stroke's undo step
+    }
+
+    [Fact]
+    public void Clone_paints_an_exact_copy_of_the_marked_spot()
+    {
+        var source = Noise(200, 100);
+        var document = CanvasDocument.FromPhoto(new LoadedPhoto("n", source));
+        var tool = new BrushTool(document, BrushMode.Clone) { Size = 12 };
+
+        Assert.False(tool.PointerDown(new Point(150, 50), Matrix.Identity, ModifierKeys.None, 1));
+        Assert.NotNull(tool.Message);
+        Assert.Single(document.State.Layers);
+
+        tool.PointerDown(new Point(40, 40), Matrix.Identity, ModifierKeys.Alt, 1);
+        Assert.True(tool.HasSource);
+        Stroke(tool, new Point(140, 40), new Point(150, 40));
+
+        // The middle of the brush is copied exactly, offset and all.
+        var original = Pixels(CanvasRenderer.Render(document.State with { Layers = [document.State.Layers[0]] }, 1));
+        var now = Pixels(CanvasRenderer.Render(document.State, 1));
+        for (var x = 138; x <= 150; x++)
+            for (var y = 38; y <= 42; y++)
+                Assert.Equal(original[y * 200 + x - 100], now[y * 200 + x]);
+        Assert.Equal(original[40 * 200 + 40], now[40 * 200 + 40]); // the spot itself is untouched
+
+        // The next stroke keeps the same offset.
+        Stroke(tool, new Point(140, 70));
+        now = Pixels(CanvasRenderer.Render(document.State, 1));
+        Assert.Equal(original[70 * 200 + 40], now[70 * 200 + 140]);
+        Assert.Equal(2, Mask(document).Fills.Count);
+    }
+
+    [Fact]
+    public void Strokes_go_onto_the_selected_mask_and_can_be_erased_or_filled_over()
+    {
+        var document = RedAndBlue();
+        var mask = document.AddMask();
+        Stroke(new BrushTool(document, BrushMode.Smudge) { Size = 30, Strength = 1 }, new(90, 50), new(110, 50), new(130, 50));
+        Assert.Equal(2, document.State.Layers.Count);
+        Assert.Equal(mask.Id, Mask(document).Id);
+        Assert.Single(Mask(document).Fills);
+
+        // The bucket fills over brushed pixels rather than trying to recolour them.
+        Assert.Null(Bucket.FillAsync(document, new Point(10, 10), Colors.Yellow, 10, 2).Result);
+        Assert.Equal(2, Mask(document).Fills.Count);
+
+        // The pen's eraser takes the whole stroke away.
+        var eraser = new PenTool(document) { Erasing = true };
+        eraser.PointerDown(new Point(130, 50), Matrix.Identity, ModifierKeys.None, 1);
+        eraser.PointerUp(cancelled: false);
+        Assert.IsType<AreaFill>(Assert.Single(Mask(document).Fills));
+        Assert.Equal(Blue, PixelAt(document.State, 130, 50));
+    }
+
+    [Fact]
+    public void Brushed_pixels_are_saved_exactly()
+    {
+        var document = RedAndBlue();
+        var tool = new BrushTool(document, BrushMode.Smudge) { Size = 24, Strength = 0.7 };
+        Stroke(tool, new(80, 30), new(120, 70));
+        tool.Mode = BrushMode.Clone;
+        tool.PointerDown(new Point(20, 20), Matrix.Identity, ModifierKeys.Alt, 1);
+        Stroke(tool, new Point(170, 80));
+
+        using var stream = new MemoryStream();
+        CanvasFile.Save(document.State, stream);
+        stream.Position = 0;
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true))
+        using (var json = zip.GetEntry("canvas.json")!.Open())
+            Assert.Equal(6, JsonDocument.Parse(json).RootElement.GetProperty("version").GetInt32());
+
+        stream.Position = 0;
+        var loaded = CanvasFile.Load(stream);
+        Assert.Equal(2, ((DrawingLayer)loaded.Layers[1]).Fills.Count(f => f is ImagePatch));
+        Assert.Equal(0, MaxChannelDifference(Pixels(CanvasRenderer.Render(document.State, 1)), Pixels(CanvasRenderer.Render(loaded, 1))));
+        Assert.Equal(Red, PixelAt(loaded, 170, 80));
+    }
+
+    private static int Channel(uint pixel, int shift) => (int)(pixel >> shift & 255);
+
+    [Fact]
+    public void Paint_is_kept_as_pure_colour_on_a_mask()
+    {
+        var document = RedAndBlue();
+        var tool = new BrushTool(document, BrushMode.Paint) { Color = Colors.Lime, Size = 20, Fade = 0 };
+        try
+        {
+            Stroke(tool, new(50, 50), new(150, 50));
+            Assert.Equal(0xFF00FF00, PixelAt(document.State, 100, 50));
+            Assert.Equal(0xFF00FF00, PixelAt(document.State, 100, 58)); // inside the sharp edge
+            Assert.Equal(Blue, PixelAt(document.State, 120, 62)); // outside it
+            Assert.Equal(Red, PixelAt(document.State, 20, 50)); // beyond the end
+
+            // The paint does not hold any of the photo underneath.
+            var mask = Mask(document);
+            var alone = document.State with { Layers = [mask], Background = Colors.Transparent };
+            Assert.Equal(0xFF00FF00, PixelAt(alone, 60, 50));
+            Assert.Equal(0xFF00FF00, PixelAt(alone, 140, 50));
+            Assert.Equal(0u, PixelAt(alone, 100, 75));
+        }
+        finally
+        {
+            (tool.Color, tool.Fade) = (Colors.Black, 0.5);
+        }
+    }
+
+    [Fact]
+    public void Half_opaque_paint_stays_half_opaque_however_often_it_is_painted_over()
+    {
+        var document = RedAndBlue();
+        var tool = new BrushTool(document, BrushMode.Paint) { Color = Color.FromArgb(128, 0, 255, 0), Size = 30, Fade = 0 };
+        try
+        {
+            // Back and forth over the same spot in one stroke.
+            Stroke(tool, new(40, 50), new(60, 50), new(40, 52), new(60, 48), new(40, 50));
+            var mixed = PixelAt(document.State, 50, 50);
+            Assert.InRange(Channel(mixed, 16), 125, 129); // red half covered
+            Assert.InRange(Channel(mixed, 8), 126, 130); // green half shown
+
+            // A second stroke adds a second coat, as it should.
+            Stroke(tool, new Point(50, 50));
+            Assert.InRange(Channel(PixelAt(document.State, 50, 50), 16), 62, 66);
+        }
+        finally
+        {
+            (tool.Color, tool.Fade) = (Colors.Black, 0.5);
+        }
+    }
+
+    [Theory]
+    [InlineData(0.0, 0.9, 1.0)] // a sharp edge is solid up to its last pixel
+    [InlineData(0.5, 0.25, 1.0)]
+    [InlineData(0.5, 0.75, 0.5)]
+    [InlineData(1.0, 0.0, 1.0)] // fading from the middle
+    [InlineData(1.0, 0.5, 0.5)]
+    [InlineData(1.0, 0.8, 0.104)]
+    public void Fade_decides_how_soft_the_edge_is(double fade, double distance, double expected)
+    {
+        Assert.Equal(expected, BrushTool.Weight(distance, fade, radius: 100), 3);
+        Assert.Equal(0, BrushTool.Weight(1, fade, radius: 100));
+    }
+
+    [Fact]
+    public void Even_a_sharp_edge_is_smoothed_over_one_pixel()
+    {
+        Assert.InRange(BrushTool.Weight(0.95, 0, radius: 10), 0.05, 0.95); // the outer pixel of 10
+        Assert.Equal(1, BrushTool.Weight(0.85, 0, radius: 10));
+    }
+
+    [Fact]
+    public void A_soft_brush_paints_less_towards_its_edge()
+    {
+        var document = RedAndBlue();
+        var tool = new BrushTool(document, BrushMode.Paint) { Color = Colors.White, Size = 40, Fade = 1 };
+        try
+        {
+            Stroke(tool, new Point(150, 50));
+            var (middle, edge) = (PixelAt(document.State, 150, 50), PixelAt(document.State, 150, 66));
+            Assert.InRange(Channel(middle, 16), 250, 255); // the middle pixel is half a pixel off-centre
+            Assert.InRange(Channel(edge, 16), 1, 60); // mostly still blue
+        }
+        finally
+        {
+            (tool.Color, tool.Fade) = (Colors.Black, 0.5);
+        }
+    }
+
+    [Fact]
+    public void Alt_click_takes_the_paint_colour_but_marks_the_spot_when_cloning()
+    {
+        var document = RedAndBlue();
+        Exception? failure = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                var s = new EditorSurface { Document = document, ShowRulers = false };
+                s.Measure(new Size(800, 600));
+                s.Arrange(new Rect(0, 0, 800, 600));
+                var tool = new BrushTool(document, BrushMode.Paint) { Color = Color.FromArgb(200, 0, 0, 0) };
+                s.StartTool(tool);
+                s.PointerDown(s.ToScreen(new Point(150, 50)), 1, ModifierKeys.Alt);
+                Assert.Equal(Color.FromArgb(200, 0, 0, 255), tool.Color);
+                Assert.Single(document.State.Layers);
+
+                tool.Mode = BrushMode.Clone;
+                s.PointerDown(s.ToScreen(new Point(20, 50)), 1, ModifierKeys.Alt);
+                Assert.True(tool.HasSource);
+                Assert.Equal(Color.FromArgb(200, 0, 0, 255), tool.Color);
+                tool.Color = Colors.Black;
+            }
+            catch (Exception ex) { failure = ex; }
+        });
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (failure != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failure);
+    }
+
+    [Fact]
+    public void A_cancelled_stroke_changes_nothing()
+    {
+        var document = RedAndBlue();
+        var tool = new BrushTool(document, BrushMode.Smudge) { Size = 20 };
+        tool.PointerDown(new Point(90, 50), Matrix.Identity, ModifierKeys.None, 1);
+        tool.PointerMove(new Point(130, 50), Matrix.Identity, ModifierKeys.None);
+        tool.PointerUp(cancelled: true);
+        Assert.Single(document.State.Layers);
+        Assert.False(document.CanUndo);
+
+        // And the next stroke starts from the real picture again.
+        Stroke(tool, new Point(150, 50));
+        Assert.Null(document.State.Layers.OfType<DrawingLayer>().FirstOrDefault()); // a click on one colour changes nothing
+    }
+}

@@ -9,7 +9,7 @@ namespace LiteEditor.Controls;
 /// Draws freehand lines into the selected drawing or mask layer, or else into a new drawing, which
 /// can be moved, scaled and turned like a photo afterwards. Each line is one undo step.
 /// </summary>
-public sealed class PenTool(CanvasDocument document) : EditorTool(document)
+public sealed class PenTool(CanvasDocument document) : EditorTool(document), IColorTool
 {
     public const double MinWidth = 1, MaxWidth = 200;
 
@@ -30,7 +30,11 @@ public sealed class PenTool(CanvasDocument document) : EditorTool(document)
     public Color Color
     {
         get => _color;
-        set => _color = value;
+        set
+        {
+            _color = value;
+            RaiseChanged();
+        }
     }
 
     /// <summary>Line width in canvas pixels. Until it is chosen, it suits the size of the canvas.</summary>

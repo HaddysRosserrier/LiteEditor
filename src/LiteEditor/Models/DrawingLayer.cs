@@ -82,27 +82,31 @@ public sealed record PenStroke(Point[] Points, Color Color, double Width)
     }
 }
 
-/// <summary>An area of a drawing filled with colour: a mask placed on a rectangle in drawing coordinates.</summary>
-public sealed class AreaFill(Color color, PhotoMask mask, Rect area)
+/// <summary>
+/// An image placed on a rectangle of a drawing, in drawing coordinates: an area filled with one
+/// colour, or pixels changed with the smudge or clone brush. Kept compressed; the image is made
+/// when needed.
+/// </summary>
+public abstract class AreaItem(Rect area)
 {
     private readonly object _lock = new();
 
-    // Weak, so that only fills in use take up memory and not every one in the undo history.
+    // Weak, so that only items in use take up memory and not every one in the undo history.
     private WeakReference<BitmapSource>? _image;
     private WeakReference<byte[]>? _alpha;
 
-    public Color Color { get; } = color;
-    public PhotoMask Mask { get; } = mask;
     public Rect Area { get; } = area;
 
-    public AreaFill WithColor(Color color) => new(color, Mask, Area);
+    public abstract int PixelWidth { get; }
+    public abstract int PixelHeight { get; }
 
+    /// <summary>True where the item is mostly opaque, for picking it with the eraser or the bucket.</summary>
     public bool Covers(Point drawingPoint)
     {
         if (!Area.Contains(drawingPoint)) return false;
-        var x = Math.Min(Mask.Width - 1, (int)((drawingPoint.X - Area.X) / Area.Width * Mask.Width));
-        var y = Math.Min(Mask.Height - 1, (int)((drawingPoint.Y - Area.Y) / Area.Height * Mask.Height));
-        return Alpha[y * Mask.Width + x] >= 128;
+        var x = Math.Min(PixelWidth - 1, (int)((drawingPoint.X - Area.X) / Area.Width * PixelWidth));
+        var y = Math.Min(PixelHeight - 1, (int)((drawingPoint.Y - Area.Y) / Area.Height * PixelHeight));
+        return Alpha[y * PixelWidth + x] >= 128;
     }
 
     private byte[] Alpha
@@ -112,14 +116,14 @@ public sealed class AreaFill(Color color, PhotoMask mask, Rect area)
             lock (_lock)
             {
                 if (_alpha != null && _alpha.TryGetTarget(out var alpha)) return alpha;
-                alpha = Mask.ToAlpha();
+                alpha = CreateAlpha();
                 _alpha = new WeakReference<byte[]>(alpha);
                 return alpha;
             }
         }
     }
 
-    /// <summary>The colour where the mask is. Works on any thread.</summary>
+    /// <summary>Works on any thread.</summary>
     public BitmapSource Image
     {
         get
@@ -127,14 +131,32 @@ public sealed class AreaFill(Color color, PhotoMask mask, Rect area)
             lock (_lock)
             {
                 if (_image != null && _image.TryGetTarget(out var image)) return image;
-                image = Create();
+                image = CreateImage();
+                image.Freeze();
                 _image = new WeakReference<BitmapSource>(image);
                 return image;
             }
         }
     }
 
-    private BitmapSource Create()
+    protected abstract byte[] CreateAlpha();
+    protected abstract BitmapSource CreateImage();
+}
+
+/// <summary>An area of a drawing filled with colour: a mask placed on a rectangle.</summary>
+public sealed class AreaFill(Color color, PhotoMask mask, Rect area) : AreaItem(area)
+{
+    public Color Color { get; } = color;
+    public PhotoMask Mask { get; } = mask;
+
+    public override int PixelWidth => Mask.Width;
+    public override int PixelHeight => Mask.Height;
+
+    public AreaFill WithColor(Color color) => new(color, Mask, Area);
+
+    protected override byte[] CreateAlpha() => Mask.ToAlpha();
+
+    protected override BitmapSource CreateImage()
     {
         var alpha = Mask.ToAlpha();
         var pixels = new uint[alpha.Length];
@@ -144,10 +166,35 @@ public sealed class AreaFill(Color color, PhotoMask mask, Rect area)
             if (a == 0) continue;
             pixels[i] = a << 24 | (Color.R * a + 127) / 255 << 16 | (Color.G * a + 127) / 255 << 8 | (Color.B * a + 127) / 255;
         }
-        var image = BitmapSource.Create(Mask.Width, Mask.Height, 96, 96, PixelFormats.Pbgra32, null, pixels, Mask.Width * 4);
-        image.Freeze();
-        return image;
+        return BitmapSource.Create(Mask.Width, Mask.Height, 96, 96, PixelFormats.Pbgra32, null, pixels, Mask.Width * 4);
     }
+}
+
+/// <summary>Pixels changed by a stroke of the smudge or clone brush, stored as PNG.</summary>
+public sealed class ImagePatch : AreaItem
+{
+    private ImagePatch(byte[] png, int width, int height, Rect area) : base(area) =>
+        (Png, PixelWidth, PixelHeight) = (png, width, height);
+
+    public byte[] Png { get; }
+    public override int PixelWidth { get; }
+    public override int PixelHeight { get; }
+
+    /// <param name="pixels">Premultiplied BGRA, as WPF's Pbgra32.</param>
+    public static ImagePatch FromPixels(uint[] pixels, int width, int height, Rect area) =>
+        new(PatchImage.Encode(pixels, width, height), width, height, area);
+
+    /// <exception cref="System.IO.InvalidDataException">The data is not an image of the expected size.</exception>
+    public static ImagePatch FromPng(byte[] png, int width, int height, Rect area)
+    {
+        PatchImage.Decode(png, width, height); // checked now, rather than when it is first drawn
+        return new ImagePatch(png, width, height, area);
+    }
+
+    protected override byte[] CreateAlpha() => Array.ConvertAll(PatchImage.Decode(Png, PixelWidth, PixelHeight), p => (byte)(p >> 24));
+
+    protected override BitmapSource CreateImage() =>
+        BitmapSource.Create(PixelWidth, PixelHeight, 96, 96, PixelFormats.Pbgra32, null, PatchImage.Decode(Png, PixelWidth, PixelHeight), PixelWidth * 4);
 }
 
 /// <summary>
@@ -163,8 +210,10 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
 {
     public ImmutableList<PenStroke> Strokes { get; init; } = [];
 
-    /// <summary>Filled areas, drawn below all the lines.</summary>
-    public ImmutableList<AreaFill> Fills { get; init; } = [];
+    /// <summary>
+    /// Filled areas and brushed pixels, in the order they were made. All of them are drawn below the lines.
+    /// </summary>
+    public ImmutableList<AreaItem> Fills { get; init; } = [];
 
     /// <summary>The middle of the content, in drawing coordinates.</summary>
     public Point Origin { get; init; }
@@ -221,13 +270,14 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
         return Rebuilt(Strokes.Add(new PenStroke(points, color, Math.Round(canvasWidth / Scale, 3))), Fills)!;
     }
 
-    public DrawingLayer WithFill(AreaFill fill) => this with { Fills = Fills.Add(fill) };
+    public DrawingLayer WithFill(AreaItem fill) => this with { Fills = Fills.Add(fill) };
 
     public DrawingLayer WithStrokeColor(int index, Color color) =>
         this with { Strokes = Strokes.SetItem(index, Strokes[index] with { Color = color }) };
 
+    /// <summary>Changes the colour of a filled area. Brushed pixels have no one colour, so they stay as they are.</summary>
     public DrawingLayer WithFillColor(int index, Color color) =>
-        this with { Fills = Fills.SetItem(index, Fills[index].WithColor(color)) };
+        Fills[index] is AreaFill fill ? this with { Fills = Fills.SetItem(index, fill.WithColor(color)) } : this;
 
     /// <summary>
     /// Removes the lines within reach of a point and the fill under it. Returns null if nothing is
@@ -246,7 +296,7 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
     /// Fits the layer around new content, keeping everything where it is on the canvas. Returns null
     /// if there is no content. A mask layer keeps its place over the canvas.
     /// </summary>
-    private DrawingLayer? Rebuilt(ImmutableList<PenStroke> strokes, ImmutableList<AreaFill> fills)
+    private DrawingLayer? Rebuilt(ImmutableList<PenStroke> strokes, ImmutableList<AreaItem> fills)
     {
         if (IsMask) return this with { Strokes = strokes, Fills = fills };
 

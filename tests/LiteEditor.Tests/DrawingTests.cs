@@ -12,6 +12,7 @@ using static LiteEditor.Tests.TestImages;
 namespace LiteEditor.Tests;
 
 /// <summary>The pen and the fill bucket.</summary>
+[Collection(PenSettings.Name)]
 public class DrawingTests
 {
     private const uint White = 0xFFFFFFFF, Black = 0xFF000000, Red = 0xFFFF0000, Green = 0xFF00FF00, Blue = 0xFF0000FF;

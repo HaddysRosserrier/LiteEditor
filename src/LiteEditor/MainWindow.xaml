@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:LiteEditor.Controls"
         xmlns:models="clr-namespace:LiteEditor.Models"
+        xmlns:app="clr-namespace:LiteEditor"
         Style="{StaticResource BaseWindow}"
         Title="LiteEditor" Width="1280" Height="820" MinWidth="1020" MinHeight="620"
         WindowStartupLocation="CenterScreen"
@@ -48,22 +49,37 @@
                     <TextBlock Text="Add photos" />
                 </StackPanel>
             </Button>
-            <Button Style="{StaticResource BarButton}" Click="Text_Click" IsEnabled="{Binding HasActive}" ToolTip="Add a text box (T)" AutomationProperties.Name="Add a text box">
+            <Button Style="{StaticResource BarButton}" Click="Text_Click" IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.Text}" AutomationProperties.Name="Add a text box">
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE8D2;" />
             </Button>
-            <Button Style="{StaticResource BarButton}" Click="Box_Click" IsEnabled="{Binding HasActive}" ToolTip="Add a box (B)" AutomationProperties.Name="Add a box">
+            <Button Style="{StaticResource BarButton}" Click="Box_Click" IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.Box}" AutomationProperties.Name="Add a box">
                 <Rectangle Width="15" Height="12" RadiusX="1" RadiusY="1" StrokeThickness="1.3" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
             </Button>
-            <Button Style="{StaticResource BarButton}" Click="Speech_Click" IsEnabled="{Binding HasActive}" ToolTip="Add a speech box (S)" AutomationProperties.Name="Add a speech box">
+            <Button Style="{StaticResource BarButton}" Click="Speech_Click" IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.Speech}" AutomationProperties.Name="Add a speech box">
                 <Path Width="16" Height="15" StrokeThickness="1.3" StrokeLineJoin="Round" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                       Data="M2.5,1.5 H13.5 A1.5,1.5 0 0 1 15,3 V8.5 A1.5,1.5 0 0 1 13.5,10 H8 L4.5,13.8 V10 H2.5 A1.5,1.5 0 0 1 1,8.5 V3 A1.5,1.5 0 0 1 2.5,1.5 Z" />
             </Button>
-            <Button x:Name="PenButton" Style="{StaticResource BarButton}" Click="Pen_Click" IsEnabled="{Binding HasActive}" ToolTip="Pen: draw freehand (P)" AutomationProperties.Name="Pen">
+            <Button x:Name="PenButton" Style="{StaticResource BarButton}" Click="Pen_Click" IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.Pen}" AutomationProperties.Name="Pen">
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE70F;" />
             </Button>
-            <Button x:Name="BucketButton" Style="{StaticResource BarButton}" Click="Bucket_Click" IsEnabled="{Binding HasActive}" ToolTip="Fill bucket (F)" AutomationProperties.Name="Fill bucket">
+            <Button x:Name="BucketButton" Style="{StaticResource BarButton}" Click="Bucket_Click" IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.Fill}" AutomationProperties.Name="Fill bucket">
                 <Path Width="17" Height="16" StrokeThickness="1.3" StrokeLineJoin="Round" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                       Data="M1.5,8 L7,2.5 L12.5,8 L7,13.5 Z M1.5,8 H12.5 M4.5,5 L2.5,1.5 M14.5,9.5 C15.3,10.8 15.9,11.7 15.9,12.5 A1.4,1.4 0 0 1 13.1,12.5 C13.1,11.7 13.7,10.8 14.5,9.5 Z" />
+            </Button>
+            <Button x:Name="BrushButton" Style="{StaticResource BarButton}" Click="Brush_Click" IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.Brush}" AutomationProperties.Name="Brush">
+                <Path Width="16" Height="16" StrokeThickness="1.3" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      Data="M14.6,1.4 C15.2,2 15,2.8 14.4,3.4 L9.6,8.2 L7.8,6.4 L12.6,1.6 C13.2,1 14,0.8 14.6,1.4 Z M7.2,7.4 C5,7.2 3.8,8.6 3.6,10.4 C3.4,12.2 2.6,13.6 1.4,14.4 C4.8,14.8 8.4,13.4 8.6,10.6 C8.7,9.6 8.4,8.6 7.2,7.4 Z" />
+            </Button>
+            <Button x:Name="SmudgeButton" Style="{StaticResource BarButton}" Click="Smudge_Click" IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.Smudge}" AutomationProperties.Name="Smudge">
+                <Path Width="17" Height="16" StrokeThickness="1.3" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      Data="M1.5,14.5 C4,12.5 6,13.5 8.5,11.5 M3,11 C5,9.5 6.5,10 8.5,8.5 M8.5,11.5 L13.6,3.4 A1.6,1.6 0 0 1 16,5 L10.8,13 C10,14.2 8.2,13.2 8.5,11.5 Z" />
+            </Button>
+            <Button x:Name="CloneButton" Style="{StaticResource BarButton}" Click="Clone_Click" IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.Clone}" AutomationProperties.Name="Clone">
+                <Path Width="16" Height="16" StrokeThickness="1.3" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      Data="M6,1.5 H10 V6.5 H6 Z M2.5,6.5 H13.5 V10 H2.5 Z M3.5,10 V12 H12.5 V10 M1.5,14.5 H14.5" />
             </Button>
             <Button Style="{StaticResource BarButton}" Click="Save_Click" IsEnabled="{Binding HasActive}" ToolTip="Save this canvas so you can continue later (Ctrl+S, or Ctrl+Shift+S for a new name)">
                 <StackPanel Orientation="Horizontal">
@@ -89,20 +105,20 @@
             </Button>
 
             <Rectangle Style="{StaticResource BarSeparator}" />
-            <Button Style="{StaticResource BarButton}" Click="RotateLeft_Click" IsEnabled="{Binding Active.HasMovableTarget, FallbackValue=False}" ToolTip="Rotate left 90° (Shift+R)">
+            <Button Style="{StaticResource BarButton}" Click="RotateLeft_Click" IsEnabled="{Binding Active.HasMovableTarget, FallbackValue=False}" ToolTip="{x:Static app:Tips.RotateLeft}">
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE7AD;" RenderTransformOrigin="0.5,0.5">
                     <TextBlock.RenderTransform>
                         <ScaleTransform ScaleX="-1" />
                     </TextBlock.RenderTransform>
                 </TextBlock>
             </Button>
-            <Button Style="{StaticResource BarButton}" Click="RotateRight_Click" IsEnabled="{Binding Active.HasMovableTarget, FallbackValue=False}" ToolTip="Rotate right 90° (R)">
+            <Button Style="{StaticResource BarButton}" Click="RotateRight_Click" IsEnabled="{Binding Active.HasMovableTarget, FallbackValue=False}" ToolTip="{x:Static app:Tips.RotateRight}">
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE7AD;" />
             </Button>
-            <Button x:Name="CropButton" Style="{StaticResource BarButton}" Click="Crop_Click" IsEnabled="{Binding Active.HasTargetPhoto, FallbackValue=False}" ToolTip="Crop photo (C)" AutomationProperties.Name="Crop photo">
+            <Button x:Name="CropButton" Style="{StaticResource BarButton}" Click="Crop_Click" IsEnabled="{Binding Active.HasTargetPhoto, FallbackValue=False}" ToolTip="{x:Static app:Tips.Crop}" AutomationProperties.Name="Crop photo">
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE7A8;" />
             </Button>
-            <Button x:Name="WandButton" Style="{StaticResource BarButton}" Click="Wand_Click" IsEnabled="{Binding Active.HasTargetPhoto, FallbackValue=False}" ToolTip="Magic wand: cut out areas by colour (W)" AutomationProperties.Name="Magic wand">
+            <Button x:Name="WandButton" Style="{StaticResource BarButton}" Click="Wand_Click" IsEnabled="{Binding Active.HasTargetPhoto, FallbackValue=False}" ToolTip="{x:Static app:Tips.Wand}" AutomationProperties.Name="Magic wand">
                 <Path Width="16" Height="16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.3"
                       Data="M1.5,14.5 L9.5,6.5 M11.5,0.5 V4.5 M9.5,2.5 H13.5 M14,7 V10 M12.5,8.5 H15.5 M6,1.5 V4 M4.75,2.75 H7.25" />
             </Button>
@@ -185,6 +201,7 @@
                 <controls:WandPanel x:Name="WandPanel" Visibility="Collapsed" />
                 <controls:PenPanel x:Name="PenPanel" Visibility="Collapsed" />
                 <controls:BucketPanel x:Name="BucketPanel" Visibility="Collapsed" />
+                <controls:BrushPanel x:Name="BrushPanel" Visibility="Collapsed" />
                 <StackPanel x:Name="MainPanel" Margin="16" DataContext="{Binding Active}">
                     <TextBlock Style="{StaticResource Heading}" Text="Canvas" />
                     <DockPanel>
@@ -240,7 +257,7 @@
                                    Visibility="{Binding HasTargetPhoto, Converter={StaticResource VisibleIf}}" />
                         <controls:BoxPanel x:Name="BoxPanel" Done="PanelChoice_Done" Visibility="{Binding HasTargetBox, Converter={StaticResource VisibleIf}}" />
                         <TextBlock Style="{StaticResource Muted}" FontSize="12" Visibility="{Binding HasTargetMask, Converter={StaticResource VisibleIf}}"
-                                   Text="Draw on it with the pen (P) and fill on it with the bucket (F), while it is selected. The layers underneath never change. Click its eye below, or press H, to compare with and without it." />
+                                   Text="{x:Static app:Tips.MaskHelp}" />
                         <StackPanel Visibility="{Binding HasMovableTarget, Converter={StaticResource VisibleIf}}">
                         <UniformGrid Columns="2" Margin="0,0,-8,0">
                             <StackPanel Margin="0,0,8,10">

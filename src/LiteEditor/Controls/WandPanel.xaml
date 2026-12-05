@@ -1,19 +1,61 @@
-<UserControl x:Class="LiteEditor.Controls.WandPanel"
+﻿<UserControl x:Class="LiteEditor.Controls.WandPanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:app="clr-namespace:LiteEditor">
+    <UserControl.Resources>
+        <Style x:Key="Mode" TargetType="RadioButton" BasedOn="{StaticResource Chip}">
+            <Setter Property="Width" Value="Auto" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Margin" Value="0,0,8,0" />
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="Focusable" Value="False" />
+        </Style>
+    </UserControl.Resources>
     <StackPanel Margin="16">
         <TextBlock Style="{StaticResource Heading}" Text="Magic wand" />
-        <TextBlock Style="{StaticResource Muted}" Text="Click a colour in the photo to select it. Shift-click adds more, Alt-click takes away." />
+        <UniformGrid Columns="2" Margin="0,0,-8,0">
+            <RadioButton x:Name="WandButton" Style="{StaticResource Mode}" Content="Wand" Click="Mode_Click" ToolTip="{x:Static app:Tips.WandClick}" />
+            <RadioButton x:Name="BrushButton" Style="{StaticResource Mode}" Content="Brush" Click="Mode_Click" ToolTip="{x:Static app:Tips.WandBrush}" />
+        </UniformGrid>
+        <TextBlock x:Name="HintText" Style="{StaticResource Muted}" Margin="0,10,0,0" />
+
+        <StackPanel x:Name="WandSettings">
+            <DockPanel Margin="0,16,0,0">
+                <TextBlock x:Name="ToleranceText" DockPanel.Dock="Right" />
+                <TextBlock Text="Tolerance" />
+            </DockPanel>
+            <Slider x:Name="ToleranceSlider" Minimum="0" SmallChange="1" LargeChange="8" IsSnapToTickEnabled="True" TickFrequency="1"
+                    IsMoveToPointEnabled="True" Margin="0,5,0,0" ValueChanged="Setting_Changed" AutomationProperties.Name="Tolerance"
+                    ToolTip="How different a colour may be and still be selected" />
+            <CheckBox x:Name="ConnectedBox" Content="Connected areas only" Margin="0,12,0,0" Click="Connected_Click"
+                      ToolTip="Turn off to select the colour everywhere in the photo" />
+            <CheckBox x:Name="GradientsBox" Content="Follow gradients" Margin="0,8,0,0" Click="Gradients_Click"
+                      ToolTip="Also select colours that change gradually, like a sky fading from blue to white. Sharp edges still stop it." />
+        </StackPanel>
+
+        <StackPanel x:Name="BrushSettings">
+            <DockPanel Margin="0,16,0,0">
+                <TextBlock x:Name="BrushSizeText" DockPanel.Dock="Right" />
+                <TextBlock Text="Brush size" />
+            </DockPanel>
+            <Slider x:Name="BrushSizeSlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10" IsMoveToPointEnabled="True"
+                    Margin="0,5,0,0" ValueChanged="Setting_Changed" AutomationProperties.Name="Brush size"
+                    ToolTip="Brush diameter in canvas pixels ([ and ])" />
+        </StackPanel>
 
         <DockPanel Margin="0,16,0,0">
-            <TextBlock x:Name="ToleranceText" DockPanel.Dock="Right" />
-            <TextBlock Text="Tolerance" />
+            <TextBlock x:Name="GrowText" DockPanel.Dock="Right" />
+            <TextBlock Text="Grow or shrink by" />
         </DockPanel>
-        <Slider x:Name="ToleranceSlider" Minimum="0" SmallChange="1" LargeChange="8" IsSnapToTickEnabled="True" TickFrequency="1"
-                IsMoveToPointEnabled="True" Margin="0,5,0,0" ValueChanged="Setting_Changed" AutomationProperties.Name="Tolerance"
-                ToolTip="How different a colour may be and still be selected" />
-        <CheckBox x:Name="ConnectedBox" Content="Connected areas only" Margin="0,12,0,0" Click="Connected_Click"
-                  ToolTip="Turn off to select the colour everywhere in the photo" />
+        <Slider x:Name="GrowSlider" Minimum="1" SmallChange="1" LargeChange="5" IsSnapToTickEnabled="True" TickFrequency="1"
+                IsMoveToPointEnabled="True" Margin="0,5,0,0" ValueChanged="Setting_Changed" AutomationProperties.Name="Grow or shrink by"
+                ToolTip="How many photo pixels Grow and Shrink move the edge of the selection" />
+        <UniformGrid Columns="3" Margin="0,8,-6,0">
+            <Button x:Name="GrowButton" Content="Grow" Margin="0,0,6,0" Click="Grow_Click" ToolTip="Make the selection larger all round" />
+            <Button x:Name="ShrinkButton" Content="Shrink" Margin="0,0,6,0" Click="Shrink_Click" ToolTip="Make the selection smaller all round" />
+            <Button x:Name="InvertButton" Content="Invert" Margin="0,0,6,0" Click="Invert_Click" ToolTip="Select everything else (Ctrl+Shift+I)" />
+        </UniformGrid>
+
         <DockPanel Margin="0,14,0,0">
             <TextBlock x:Name="SoftnessText" DockPanel.Dock="Right" />
             <TextBlock Text="Soft edge" />

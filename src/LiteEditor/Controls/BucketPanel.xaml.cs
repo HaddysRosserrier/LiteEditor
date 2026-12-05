@@ -45,6 +45,9 @@ public partial class BucketPanel : UserControl
     private void Update()
     {
         if (_tool is not { } tool) return;
+        _showing = true;
+        ColorBox.Color = tool.Color; // it can also be picked from the canvas
+        _showing = false;
         ToleranceText.Text = tool.Tolerance.ToString();
         MessageText.Text = tool.Message ?? (tool.IsBusy ? "Working…" : "");
     }
@@ -57,6 +60,8 @@ public partial class BucketPanel : UserControl
     }
 
     private void Color_Committed(object? sender, EventArgs e) => _surface?.Focus();
+
+    private void Palette_Picked(object? sender, System.Windows.Media.Color e) => _surface?.Focus();
 
     private void Done_Click(object sender, RoutedEventArgs e) => _surface?.CloseTool(apply: true);
 }

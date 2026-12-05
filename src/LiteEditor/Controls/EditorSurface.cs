@@ -4,6 +4,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using LiteEditor.Imaging;
 using LiteEditor.Models;
 
 namespace LiteEditor.Controls;
@@ -58,6 +59,7 @@ public sealed class EditorSurface : FrameworkElement
     private CanvasState? _stateWithoutGuide;
     private double? _snapX, _snapY;
     private Point? _pointer;
+    private Action<Color>? _picking;
 
     public EditorSurface()
     {
@@ -136,6 +138,42 @@ public sealed class EditorSurface : FrameworkElement
 
     private void OnToolChanged(object? sender, EventArgs e) => InvalidateVisual();
 
+    // ---- Picking colours ----
+
+    /// <summary>True while the next click on the canvas picks a colour.</summary>
+    public bool IsPickingColor => _picking != null;
+
+    public event EventHandler? PickingChanged;
+
+    /// <summary>
+    /// Takes the next click on the canvas as a colour to pick, without closing a tool or changing
+    /// the selection. Esc, through <see cref="CancelPicking"/>, gives up.
+    /// </summary>
+    public void PickColor(Action<Color> picked)
+    {
+        _picking = picked;
+        Focus();
+        if (_pointer is { } p) Cursor = CursorAt(p);
+        DrawMarker();
+        PickingChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void CancelPicking() => EndPicking(null);
+
+    private void EndPicking(Color? color)
+    {
+        if (_picking is not { } picked) return;
+        _picking = null;
+        if (_pointer is { } p) Cursor = CursorAt(p);
+        DrawMarker();
+        PickingChanged?.Invoke(this, EventArgs.Empty);
+        if (color is { } c) picked(c);
+    }
+
+    /// <summary>The colour shown at a screen point, or null where nothing is drawn or outside the canvas.</summary>
+    public Color? ColorAt(Point screen) =>
+        Document is { } d && CanvasRenderer.ColorAt(d.State, ToCanvas(screen)) is { A: > 0 } c ? c : null;
+
     private Matrix ToolMatrix(EditorTool tool) =>
         tool.ToScreen(Document is { } d ? new Matrix(d.Zoom, 0, 0, d.Zoom, d.Pan.X, d.Pan.Y) : Matrix.Identity);
 
@@ -153,6 +191,7 @@ public sealed class EditorSurface : FrameworkElement
     private static void OnDocumentChanged(DependencyObject sender, DependencyPropertyChangedEventArgs e)
     {
         var surface = (EditorSurface)sender;
+        surface.CancelPicking();
         surface.CloseTool(apply: true);
         surface.EndDrag(commit: false, e.OldValue as CanvasDocument);
         if (e.OldValue is CanvasDocument old) PropertyChangedEventManager.RemoveHandler(old, surface.OnDocumentEdited, "");
@@ -280,12 +319,24 @@ public sealed class EditorSurface : FrameworkElement
         using var dc = _marker.RenderOpen();
         if (_pointer is not { } pointer) return;
         if (RulersVisible) Rulers.DrawMarker(dc, pointer, DpiScale);
+        if (Tool is { IsValid: true } tool && !(RulersVisible && (pointer.X < Rulers.Thickness || pointer.Y < Rulers.Thickness)))
+            tool.DrawPointer(dc, pointer, ToolMatrix(tool));
         if (Tool?.Tip is { } tip) Rulers.DrawTip(dc, pointer, tip, DpiScale);
+        if (_picking != null && ColorAt(pointer) is { } color) DrawPickedColor(dc, pointer, color);
         if (_drag != DragMode.Guide) return;
 
         var removing = IsOverRuler(pointer, _guideVertical);
         var position = Document!.State.Guides.Count > 0 ? Document.State.Guides[^1].Position : 0;
         Rulers.DrawTip(dc, pointer, removing ? "Remove guide" : $"{(_guideVertical ? "X" : "Y")}: {position:0.#}", DpiScale);
+    }
+
+    /// <summary>A swatch of the colour under the pointer, with its code.</summary>
+    private void DrawPickedColor(DrawingContext dc, Point pointer, Color color)
+    {
+        var center = pointer + new Vector(26, -22);
+        dc.DrawEllipse(null, new Pen(Brushes.Black, 3), center, 14, 14);
+        dc.DrawEllipse(new SolidColorBrush(Color.FromRgb(color.R, color.G, color.B)), new Pen(Brushes.White, 2), center, 14, 14);
+        Rulers.DrawTip(dc, pointer, $"#{color.R:X2}{color.G:X2}{color.B:X2}", DpiScale);
     }
 
     /// <summary>The selected layer, if it has a frame to grab: not when it is hidden or a mask layer.</summary>
@@ -390,10 +441,25 @@ public sealed class EditorSurface : FrameworkElement
     {
         if (_drag != DragMode.None) return;
         _dragStart = point;
+        var onRuler = RulersVisible && (point.X < Rulers.Thickness || point.Y < Rulers.Thickness);
+
+        if (_picking != null)
+        {
+            // Clicking where nothing is drawn keeps picking.
+            if (!onRuler && ColorAt(point) is { } picked) EndPicking(picked);
+            return;
+        }
+
+        // Alt-click with the pen, the bucket or the paint brush takes its colour from the canvas.
+        if (Tool is IColorTool { UsesColor: true } colorTool && modifiers.HasFlag(ModifierKeys.Alt))
+        {
+            if (!onRuler && ColorAt(point) is { } picked) colorTool.Color = ColorButton.KeepOpacity(colorTool.Color, picked);
+            return;
+        }
 
         if (Tool is { } tool)
         {
-            var overRuler = RulersVisible && (point.X < Rulers.Thickness || point.Y < Rulers.Thickness);
+            var overRuler = onRuler;
             if (!overRuler && tool.IsValid && tool.PointerDown(point, ToolMatrix(tool), modifiers, clickCount)) _drag = DragMode.Tool;
             return;
         }
@@ -601,6 +667,7 @@ public sealed class EditorSurface : FrameworkElement
     private Cursor CursorAt(Point point)
     {
         if (Document is not { } d) return Cursors.Arrow;
+        if (_picking != null) return Cursors.Cross;
         if (Tool is { } tool)
             return tool.IsValid && !(RulersVisible && (point.X < Rulers.Thickness || point.Y < Rulers.Thickness))
                 ? tool.CursorAt(point, ToolMatrix(tool)) : Cursors.Arrow;

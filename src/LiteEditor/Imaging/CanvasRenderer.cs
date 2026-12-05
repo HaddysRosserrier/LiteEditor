@@ -60,6 +60,60 @@ public static class CanvasRenderer
     }
 
     /// <summary>
+    /// Renders the background and the visible layers through a transform, as premultiplied BGRA
+    /// pixels. <paramref name="more"/> can draw on top, in pixel coordinates.
+    /// </summary>
+    internal static uint[] RenderPixels(CanvasState state, Matrix canvasToPixels, int width, int height, Action<DrawingContext>? more = null)
+    {
+        var visual = new DrawingVisual();
+        RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
+        using (var dc = visual.RenderOpen())
+        {
+            dc.PushTransform(new MatrixTransform(canvasToPixels));
+            dc.DrawRectangle(new SolidColorBrush(state.Background), null, state.Bounds);
+            foreach (var layer in state.Layers)
+                if (!layer.Hidden) DrawLayer(dc, layer, 1);
+            dc.Pop();
+            more?.Invoke(dc);
+        }
+        var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var pixels = new uint[width * height];
+        bitmap.CopyPixels(pixels, width * 4, 0);
+        return pixels;
+    }
+
+    /// <summary>
+    /// The colour shown at a point of the canvas, as it would be exported: everything that can be
+    /// seen there, mixed together. Null outside the canvas. Renders only that one pixel, so it is
+    /// quick enough to follow the mouse.
+    /// </summary>
+    public static Color? ColorAt(CanvasState state, Point canvasPoint)
+    {
+        if (!state.Bounds.Contains(canvasPoint)) return null;
+        var visual = new DrawingVisual();
+        RenderOptions.SetBitmapScalingMode(visual, BitmapScalingMode.HighQuality);
+        using (var dc = visual.RenderOpen())
+        {
+            dc.PushTransform(new TranslateTransform(-Math.Floor(canvasPoint.X), -Math.Floor(canvasPoint.Y)));
+            dc.DrawRectangle(new SolidColorBrush(state.Background), null, state.Bounds);
+            foreach (var layer in state.Layers)
+                if (!layer.Hidden) DrawLayer(dc, layer, 1);
+        }
+        var target = new RenderTargetBitmap(1, 1, 96, 96, PixelFormats.Pbgra32);
+        target.Render(visual);
+        var pixel = new uint[1];
+        target.CopyPixels(pixel, 4, 0);
+
+        // Stored premultiplied, so the colour is divided by its opacity again.
+        var p = pixel[0];
+        var a = p >> 24;
+        if (a == 0) return Colors.Transparent;
+        byte Channel(int shift) => (byte)Math.Min(255, ((p >> shift & 255) * 255 + a / 2) / a);
+        return Color.FromArgb((byte)a, Channel(16), Channel(8), Channel(0));
+    }
+
+    /// <summary>
     /// Renders just one layer, with its rotation, even when it is hidden: a photo at its original
     /// resolution, a box at canvas size.
     /// </summary>

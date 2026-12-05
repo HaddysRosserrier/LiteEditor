@@ -13,6 +13,7 @@ using static LiteEditor.Tests.TestImages;
 namespace LiteEditor.Tests;
 
 /// <summary>Mask layers, and hiding and showing layers.</summary>
+[Collection(PenSettings.Name)]
 public class MaskTests
 {
     private const uint White = 0xFFFFFFFF, Black = 0xFF000000, Red = 0xFFFF0000, Green = 0xFF00FF00, Blue = 0xFF0000FF;

@@ -1,0 +1,105 @@
+﻿using System.ComponentModel;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace LiteEditor.Controls;
+
+/// <summary>Side panel for the brush: paint, smudge and clone.</summary>
+public partial class BrushPanel : UserControl
+{
+    private EditorSurface? _surface;
+    private BrushTool? _tool;
+    private bool _showing;
+
+    public BrushPanel()
+    {
+        InitializeComponent();
+        DependencyPropertyDescriptor.FromProperty(ColorButton.ColorProperty, typeof(ColorButton))
+            .AddValueChanged(ColorBox, (_, _) =>
+            {
+                if (_tool != null && !_showing) _tool.Color = ColorBox.Color;
+            });
+    }
+
+    internal void Show(EditorSurface surface, BrushTool tool)
+    {
+        Release();
+        (_surface, _tool) = (surface, tool);
+        tool.Changed += Tool_Changed;
+        Update();
+    }
+
+    internal void Release()
+    {
+        if (_tool != null) _tool.Changed -= Tool_Changed;
+        _tool = null;
+    }
+
+    private void Tool_Changed(object? sender, EventArgs e) => Update();
+
+    // Even in steps of size, so that small brushes are as easy to pick as large ones.
+    internal static double ToSlider(double size) =>
+        Math.Log(size / BrushTool.MinSize) / Math.Log(BrushTool.MaxSize / BrushTool.MinSize) * 100;
+
+    internal static double ToSize(double slider) =>
+        Math.Round(BrushTool.MinSize * Math.Pow(BrushTool.MaxSize / BrushTool.MinSize, slider / 100));
+
+    private void Update()
+    {
+        if (_tool is not { } tool) return;
+        _showing = true;
+        PaintButton.IsChecked = tool.Mode == BrushMode.Paint;
+        SmudgeButton.IsChecked = tool.Mode == BrushMode.Smudge;
+        CloneButton.IsChecked = tool.Mode == BrushMode.Clone;
+        ColorBox.Color = tool.Color; // it can also come from the canvas or the palette keys
+        if (ToSize(SizeSlider.Value) != tool.Size) SizeSlider.Value = ToSlider(tool.Size);
+        SizeText.Text = $"{tool.Size} px";
+        FadeSlider.Value = Math.Round(tool.Fade * 100);
+        FadeText.Text = $"{Math.Round(tool.Fade * 100)}%";
+        StrengthSlider.Value = Math.Round(tool.Strength * 100);
+        StrengthText.Text = $"{Math.Round(tool.Strength * 100)}%";
+        _showing = false;
+
+        ColorPanel.Visibility = tool.Mode == BrushMode.Paint ? Visibility.Visible : Visibility.Collapsed;
+        StrengthPanel.Visibility = tool.Mode == BrushMode.Smudge ? Visibility.Visible : Visibility.Collapsed;
+        MessageText.Text = tool.Message ?? tool.Mode switch
+        {
+            BrushMode.Clone => tool.HasSource ? "Copying from the marked spot." : "Alt-click the spot to copy from.",
+            _ => "",
+        };
+        HelpText.Text = tool.Mode switch
+        {
+            BrushMode.Paint => Tips.BrushHelp,
+            BrushMode.Smudge => "Drag over the canvas to smear colours, like a finger in wet paint.",
+            _ => "Alt-click a spot to copy from, then paint where it should go. The copy follows the brush; Alt-click again for a new spot.",
+        };
+    }
+
+    private void Mode_Click(object sender, RoutedEventArgs e)
+    {
+        if (_tool != null) _tool.Mode = sender == CloneButton ? BrushMode.Clone : sender == SmudgeButton ? BrushMode.Smudge : BrushMode.Paint;
+        _surface?.Focus();
+    }
+
+    private void Size_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_tool != null && !_showing) _tool.Size = ToSize(SizeSlider.Value);
+    }
+
+    private void Fade_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_tool != null && !_showing) _tool.Fade = FadeSlider.Value / 100;
+    }
+
+    private void Strength_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_tool != null && !_showing) _tool.Strength = StrengthSlider.Value / 100;
+    }
+
+    private void Color_Committed(object? sender, EventArgs e) => _surface?.Focus();
+
+    private void Palette_Picked(object? sender, Color e) => _surface?.Focus();
+
+    private void Done_Click(object sender, RoutedEventArgs e) => _surface?.CloseTool(apply: true);
+}

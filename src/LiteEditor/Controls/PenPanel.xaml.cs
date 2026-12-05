@@ -66,5 +66,7 @@ public partial class PenPanel : UserControl
 
     private void Color_Committed(object? sender, EventArgs e) => _surface?.Focus();
 
+    private void Palette_Picked(object? sender, System.Windows.Media.Color e) => _surface?.Focus();
+
     private void Done_Click(object sender, RoutedEventArgs e) => _surface?.CloseTool(apply: true);
 }

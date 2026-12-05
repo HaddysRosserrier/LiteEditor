@@ -6,7 +6,7 @@ using LiteEditor.Models;
 namespace LiteEditor.Controls;
 
 /// <summary>Fills whatever is clicked with colour. See <see cref="Bucket"/>.</summary>
-public sealed class BucketTool(CanvasDocument document) : EditorTool(document)
+public sealed class BucketTool(CanvasDocument document) : EditorTool(document), IColorTool
 {
     // How close to a pen line a click counts as on it, in screen pixels.
     private const double LineReach = 4;
@@ -21,7 +21,11 @@ public sealed class BucketTool(CanvasDocument document) : EditorTool(document)
     public Color Color
     {
         get => _color;
-        set => _color = value;
+        set
+        {
+            _color = value;
+            RaiseChanged();
+        }
     }
 
     public int Tolerance

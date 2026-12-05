@@ -34,6 +34,12 @@ public partial class MainWindow : Window
             Dispatcher.BeginInvoke(() => { if (Active != null) Tabs.ScrollIntoView(Active); }, DispatcherPriority.Loaded);
         };
         SourceInitialized += (_, _) => App.UseDarkTitleBar(this);
+        ColorButton.PickFromCanvasRequested += (_, picked) => PickColor(picked);
+        Surface.PickingChanged += (_, _) =>
+        {
+            if (Surface.IsPickingColor) Workspace.Status = PickingHint;
+            else if (Workspace.Status == PickingHint) Workspace.Status = "";
+        };
         Loaded += (_, _) =>
         {
             Surface.Focus();
@@ -41,9 +47,24 @@ public partial class MainWindow : Window
         };
     }
 
+    private const string PickingHint = "Click the canvas to pick a colour. Esc cancels.";
+
     internal Workspace Workspace { get; } = new();
 
+    /// <summary>The next click on the canvas picks a colour for whatever asked.</summary>
+    private void PickColor(Action<Color> picked)
+    {
+        if (Active == null) return;
+        Surface.PickColor(picked);
+    }
+
     internal PresetLibrary Presets { get; } = new(Path.Combine(App.DataFolder, "sizes.json"));
+
+    /// <summary>The letter keys for tools. Set before anything shows them.</summary>
+    internal Shortcuts Keys { get; } = Shortcuts.Current = new(Path.Combine(App.DataFolder, "shortcuts.json"));
+
+    /// <summary>The user's own colours, shown by every colour control.</summary>
+    internal ColorPalette Palette { get; } = ColorPalette.Current = new(Path.Combine(App.DataFolder, "palette.json"));
 
     private CanvasDocument? Active => Workspace.Active;
 
@@ -296,10 +317,40 @@ public partial class MainWindow : Window
         if (shape != BoxShape.Box) BoxPanel.EditText();
     }
 
-    private void Pen_Click(object sender, RoutedEventArgs e) => TogglePen();
+    private void Pen_Click(object sender, RoutedEventArgs e) => TogglePen(erasing: false);
     private void Bucket_Click(object sender, RoutedEventArgs e) => ToggleBucket();
 
-    internal void TogglePen() => ToggleCanvasTool<PenTool>(d => new PenTool(d));
+    /// <summary>Picks up the pen to draw or to erase, switches it to the other, or puts it away if it is already doing that.</summary>
+    internal void TogglePen(bool erasing)
+    {
+        if (Surface.Tool is PenTool pen)
+        {
+            if (pen.Erasing == erasing) Surface.CloseTool(apply: true);
+            else pen.Erasing = erasing;
+            return;
+        }
+        ToggleCanvasTool<PenTool>(d => new PenTool(d) { Erasing = erasing });
+    }
+
+    private void Brush_Click(object sender, RoutedEventArgs e) => ToggleBrush(BrushMode.Paint);
+    private void Smudge_Click(object sender, RoutedEventArgs e) => ToggleBrush(BrushMode.Smudge);
+    private void Clone_Click(object sender, RoutedEventArgs e) => ToggleBrush(BrushMode.Clone);
+
+    /// <summary>Opens the brush in a mode, switches it to that mode, or puts it away if it is already in it.</summary>
+    internal void ToggleBrush(BrushMode mode)
+    {
+        if (Surface.Tool is BrushTool open)
+        {
+            if (open.Mode == mode) Surface.CloseTool(apply: true);
+            else open.Mode = mode;
+            return;
+        }
+        Surface.CloseTool(apply: true);
+        if (Active is not { } document) return;
+        var tool = new BrushTool(document, mode);
+        tool.Changed += (_, _) => UpdateToolButtons();
+        Surface.StartTool(tool);
+    }
 
     private void LayersPanel_AddMaskRequested(object? sender, EventArgs e) => AddMask();
 
@@ -370,6 +421,8 @@ public partial class MainWindow : Window
         WandPanel.Release();
         PenPanel.Release();
         BucketPanel.Release();
+        BrushPanel.Release();
+        if (Surface.Tool is BrushTool brush) BrushPanel.Show(Surface, brush);
         if (Surface.Tool is CropTool crop) CropPanel.Show(Surface, crop);
         if (Surface.Tool is WandTool wand) WandPanel.Show(Surface, wand);
         if (Surface.Tool is PenTool pen) PenPanel.Show(Surface, pen);
@@ -385,15 +438,25 @@ public partial class MainWindow : Window
         WandPanel.Visibility = If(Surface.Tool is WandTool);
         PenPanel.Visibility = If(Surface.Tool is PenTool);
         BucketPanel.Visibility = If(Surface.Tool is BucketTool);
+        BrushPanel.Visibility = If(Surface.Tool is BrushTool);
         MainPanel.Visibility = If(Surface.Tool == null);
         // Picking another layer would end a crop or a selection with the wand.
         LayersPanel.Visibility = If(Surface.Tool is not PhotoTool);
 
+        UpdateToolButtons();
+    }
+
+    /// <summary>Highlights the button of the tool that is open.</summary>
+    private void UpdateToolButtons()
+    {
         var (active, idle) = ((Brush)FindResource("HoverBrush"), Brushes.Transparent);
         CropButton.Background = Surface.Tool is CropTool ? active : idle;
         WandButton.Background = Surface.Tool is WandTool ? active : idle;
         PenButton.Background = Surface.Tool is PenTool ? active : idle;
         BucketButton.Background = Surface.Tool is BucketTool ? active : idle;
+        BrushButton.Background = Surface.Tool is BrushTool { Mode: BrushMode.Paint } ? active : idle;
+        SmudgeButton.Background = Surface.Tool is BrushTool { Mode: BrushMode.Smudge } ? active : idle;
+        CloneButton.Background = Surface.Tool is BrushTool { Mode: BrushMode.Clone } ? active : idle;
     }
 
     private void FitCanvas_Click(object sender, RoutedEventArgs e) => Active?.FitCanvasToContents();
@@ -691,7 +754,7 @@ public partial class MainWindow : Window
     /// <summary>Alt is used for clicking with the wand, so stop it from opening the window menu.</summary>
     private void Window_PreviewKeyUp(object sender, KeyEventArgs e)
     {
-        if (Surface.Tool is WandTool && IsAlt(e)) e.Handled = true;
+        if (Surface.Tool is WandTool or IColorTool or BrushTool && IsAlt(e)) e.Handled = true;
     }
 
     private static bool IsAlt(KeyEventArgs e) => e.Key == Key.System && e.SystemKey is Key.LeftAlt or Key.RightAlt;
@@ -701,6 +764,13 @@ public partial class MainWindow : Window
         if (Surface.IsDragging)
         {
             if (e.Key == Key.Escape) Surface.CancelDrag();
+            e.Handled = true;
+            return;
+        }
+
+        if (Surface.IsPickingColor && e.Key == Key.Escape)
+        {
+            Surface.CancelPicking();
             e.Handled = true;
             return;
         }
@@ -741,7 +811,7 @@ public partial class MainWindow : Window
         // Letters typed in a drop-down list jump to an item that starts with them.
         if (e.OriginalSource is ComboBox or ComboBoxItem && modifiers is ModifierKeys.None or ModifierKeys.Shift) return;
 
-        if (Surface.Tool is WandTool && IsAlt(e))
+        if (Surface.Tool is WandTool or IColorTool or BrushTool && IsAlt(e))
         {
             e.Handled = true;
             return;
@@ -760,7 +830,7 @@ public partial class MainWindow : Window
         if (FindCommand(e.Key, modifiers) is not { } command) return;
         var onlyAffectsView = modifiers.HasFlag(ModifierKeys.Control) && e.Key is Key.R or Key.D0 or Key.NumPad0
             or Key.D1 or Key.NumPad1 or Key.OemPlus or Key.Add or Key.OemMinus or Key.Subtract;
-        var togglesCrop = modifiers == ModifierKeys.None && e.Key == Key.C;
+        var togglesCrop = modifiers == ModifierKeys.None && Keys.Find(e.Key) == Shortcut.Crop;
         if (!onlyAffectsView && !togglesCrop) FinishEditing();
         e.Handled = true;
         await command();
@@ -777,22 +847,68 @@ public partial class MainWindow : Window
                 return Do(() => Surface.CloseTool(apply: false));
             case (CropTool, ModifierKeys.None, Key.Delete or Key.Back):
                 return Do(() => { }); // Too easy to mean something else than deleting the photo.
-            case (WandTool { HasClicks: true } wand, ModifierKeys.None, Key.Escape):
+            case (WandTool { HasSteps: true } wand, ModifierKeys.None, Key.Escape):
                 return Do(wand.ClearSelection);
             case (WandTool, ModifierKeys.None, Key.Escape):
                 return Do(() => Surface.CloseTool(apply: true));
             case (WandTool wand, ModifierKeys.None, Key.Delete or Key.Back):
                 return () => wand.CutAsync(keepSelection: false);
-            case (PenTool or BucketTool, ModifierKeys.None, Key.Enter or Key.Escape):
+            case (WandTool wand, ModifierKeys.None, _) when key == Keys[Shortcut.Brush]:
+                return Do(() => wand.Brushing = !wand.Brushing);
+            case (WandTool wand, ModifierKeys.Control | ModifierKeys.Shift, Key.I):
+                return Do(wand.Invert);
+            case (WandTool { Brushing: true } wand, ModifierKeys.None, Key.OemOpenBrackets or Key.OemCloseBrackets):
+                return Do(() => wand.BrushSize = ResizeBrush(wand.BrushSize, key == Key.OemCloseBrackets));
+            case (BrushTool brush, ModifierKeys.None, Key.OemOpenBrackets or Key.OemCloseBrackets):
+                return Do(() => brush.Size = ResizeBrush(brush.Size, key == Key.OemCloseBrackets));
+            case (PenTool or BucketTool or BrushTool, ModifierKeys.None, Key.Enter or Key.Escape):
                 return Do(() => Surface.CloseTool(apply: true));
-            case (PenTool or BucketTool, ModifierKeys.None, Key.Delete or Key.Back):
+            case (PenTool or BucketTool or BrushTool, ModifierKeys.None, Key.Delete or Key.Back):
                 return Do(() => { }); // Nothing is shown as selected, so it is unclear what would go.
-            case (PenTool pen, ModifierKeys.None, Key.E):
-                return Do(() => pen.Erasing = !pen.Erasing);
+            case (IColorTool { UsesColor: true } colorTool, ModifierKeys.None, _) when key == Keys[Shortcut.PickColor]:
+                return Do(() => PickColor(c => colorTool.Color = ColorButton.KeepOpacity(colorTool.Color, c)));
+            case (IColorTool { UsesColor: true } colorTool, ModifierKeys.None, _) when PaletteIndex(key) is { } index:
+                return Do(() =>
+                {
+                    if (index < Palette.Colors.Count) colorTool.Color = Palette.Colors[index];
+                });
             default:
                 return null;
         }
     }
+
+    /// <summary>What a letter key does. Which letter that is, is up to <see cref="Shortcuts"/>.</summary>
+    private Func<Task>? Run(Shortcut shortcut) => shortcut switch
+    {
+        Shortcut.Pen => Do(() => TogglePen(erasing: false)),
+        Shortcut.Erase => Do(() => TogglePen(erasing: true)),
+        Shortcut.Brush => Do(() => ToggleBrush(BrushMode.Paint)),
+        Shortcut.Fill => Do(ToggleBucket),
+        Shortcut.Smudge => Do(() => ToggleBrush(BrushMode.Smudge)),
+        Shortcut.Clone => Do(() => ToggleBrush(BrushMode.Clone)),
+        Shortcut.Wand => Do(ToggleWand),
+        Shortcut.Crop => Do(ToggleCrop),
+        Shortcut.Text => Do(() => AddBox(BoxShape.None)),
+        Shortcut.Box => Do(() => AddBox(BoxShape.Box)),
+        Shortcut.Speech => Do(() => AddBox(BoxShape.Speech)),
+        Shortcut.Mask => Do(AddMask),
+        Shortcut.Hide => Do(ToggleHidden),
+        Shortcut.Rotate => Do(() => Active?.RotateQuarter(clockwise: true)),
+        _ => null, // picking a colour only means something while a tool with a colour is open
+    };
+
+    /// <summary>Keys 1 to 9 and 0 stand for the colours in the palette, in that order.</summary>
+    private static int? PaletteIndex(Key key) => key switch
+    {
+        >= Key.D1 and <= Key.D9 => key - Key.D1,
+        >= Key.NumPad1 and <= Key.NumPad9 => key - Key.NumPad1,
+        Key.D0 or Key.NumPad0 => 9,
+        _ => null,
+    };
+
+    /// <summary>A step larger or smaller, in proportion, so that it is quick at any size.</summary>
+    private static double ResizeBrush(double size, bool larger) =>
+        larger ? Math.Max(size + 1, Math.Round(size * 1.25)) : Math.Min(size - 1, Math.Round(size / 1.25));
 
     private static Func<Task> Do(Action action) => () =>
     {
@@ -825,18 +941,9 @@ public partial class MainWindow : Window
 
             (ModifierKeys.None, Key.Delete or Key.Back) => Do(() => Active?.DeleteTarget()),
             (ModifierKeys.None, Key.Escape) => Do(() => Active?.Select(null)),
-            (ModifierKeys.None, Key.T) => Do(() => AddBox(BoxShape.None)),
-            (ModifierKeys.None, Key.B) => Do(() => AddBox(BoxShape.Box)),
-            (ModifierKeys.None, Key.S) => Do(() => AddBox(BoxShape.Speech)),
             (ModifierKeys.None, Key.Enter) when Active?.SelectedLayer is BoxLayer => Do(BoxPanel.EditText),
-            (ModifierKeys.None, Key.C) => Do(ToggleCrop),
-            (ModifierKeys.None, Key.W) => Do(ToggleWand),
-            (ModifierKeys.None, Key.P) => Do(TogglePen),
-            (ModifierKeys.None, Key.F) => Do(ToggleBucket),
-            (ModifierKeys.None, Key.M) => Do(AddMask),
-            (ModifierKeys.None, Key.H) => Do(ToggleHidden),
-            (ModifierKeys.None, Key.R) => Do(() => Active?.RotateQuarter(clockwise: true)),
-            (shift, Key.R) => Do(() => Active?.RotateQuarter(clockwise: false)),
+            (ModifierKeys.None, _) when Keys.Find(key) is { } shortcut => Run(shortcut),
+            (shift, _) when key == Keys[Shortcut.Rotate] => Do(() => Active?.RotateQuarter(clockwise: false)),
             (ctrl, Key.OemCloseBrackets) => Do(() => Active?.Reorder(1)),
             (ctrl, Key.OemOpenBrackets) => Do(() => Active?.Reorder(-1)),
             (ModifierKeys.None or shift, Key.Left) => Nudge(-1, 0),

@@ -231,12 +231,18 @@ public sealed class CanvasDocument : INotifyPropertyChanged
     /// </summary>
     public DrawingLayer AddMask()
     {
-        var number = 1;
-        while (State.Layers.Any(l => l.Name == $"Mask {number}")) number++;
-        var mask = DrawingLayer.CreateMask($"Mask {number}", State.Width, State.Height);
+        var mask = NewMask();
         _selectedId = mask.Id;
         Apply(State with { Layers = State.Layers.Add(mask) });
         return mask;
+    }
+
+    /// <summary>An empty mask layer for this canvas with the next free name, not yet added.</summary>
+    public DrawingLayer NewMask()
+    {
+        var number = 1;
+        while (State.Layers.Any(l => l.Name == $"Mask {number}")) number++;
+        return DrawingLayer.CreateMask($"Mask {number}", State.Width, State.Height);
     }
 
     /// <summary>Pastes a copied photo or box with its size and rotation, offset so it does not hide the original.</summary>

@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Text;
 using System.Windows;
 using System.Windows.Input;
@@ -86,9 +86,220 @@ public class CutoutTests
     {
         var ramp = Enumerable.Range(0, 256).SelectMany(v => Enumerable.Repeat(0xFF000000 | (uint)v * 0x010101, 1)).ToArray();
         var wand = new MagicWand(FromPixels(ramp, 256, 1), new Int32Rect(0, 0, 256, 1), null);
-        Assert.Equal(41, wand.Select([Click(100, 0, tolerance: 20)]).Sum(b => b)); // 80 to 120
-        Assert.Equal(256, wand.Select([Click(100, 0, tolerance: 155)]).Sum(b => b));
+        var selected = wand.Select([Click(100, 0, tolerance: 20)]);
+        var (first, last) = (Array.IndexOf(selected, (byte)1), Array.LastIndexOf(selected, (byte)1));
+        Assert.Equal(last - first + 1, selected.Sum(b => b));
+        Assert.InRange(first, 78, 84); // about 20 steps of grey either way
+        Assert.InRange(last, 116, 122);
+        Assert.Equal(256, wand.Select([Click(100, 0, tolerance: WandTool.MaxTolerance)]).Sum(b => b));
     }
+
+    /// <summary>The smallest tolerance at which clicking the first colour also selects the second.</summary>
+    private static int ToleranceBetween(uint a, uint b)
+    {
+        // Two halves, so that neither is so small that it counts as a speck.
+        var pixels = Enumerable.Range(0, 32).Select(i => i % 8 < 4 ? a : b).ToArray();
+        var wand = new MagicWand(FromPixels(pixels, 8, 4), new Int32Rect(0, 0, 8, 4), null);
+        return Enumerable.Range(0, 256).First(t => wand.Select([Click(0, 0, tolerance: t)])[7] == 1);
+    }
+
+    [Fact]
+    public void Wand_compares_colours_as_they_look()
+    {
+        // The same change counts for more in green, which the eye sees best, than in blue.
+        Assert.True(ToleranceBetween(0xFF808080, 0xFF809880) > ToleranceBetween(0xFF808080, 0xFF808098) * 6 / 5);
+        // A shade of a strong red is closer than the same change in grey.
+        Assert.True(ToleranceBetween(0xFFFF0000, 0xFFFF2000) < ToleranceBetween(0xFF404040, 0xFF406040) / 2);
+        Assert.Equal(0, ToleranceBetween(0xFF123456, 0xFF123456));
+        // Opacity counts as well.
+        Assert.True(ToleranceBetween(0xFF808080, 0x80404040) > 100);
+    }
+
+    [Fact]
+    public void Following_gradients_selects_a_whole_fading_sky_but_stops_at_an_edge()
+    {
+        // A sky that fades from deep blue to pale over 300 pixels, slightly noisy, above a dark rock.
+        const int w = 300, h = 60;
+        var random = new Random(5);
+        var pixels = new uint[w * h];
+        for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+            {
+                byte C(double from, double to) => (byte)Math.Clamp(from + (to - from) * x / (w - 1) + random.Next(-2, 3), 0, 255);
+                pixels[y * w + x] = y < 40
+                    ? 0xFF000000u | (uint)C(30, 220) << 16 | (uint)C(80, 235) << 8 | C(200, 255)
+                    : 0xFF000000u | (uint)C(90, 110) << 16 | (uint)C(60, 75) << 8 | C(40, 50);
+            }
+        var wand = new MagicWand(FromPixels(pixels, w, h), new Int32Rect(0, 0, w, h), null);
+
+        var plain = wand.Select([Click(10, 10, tolerance: 24)]);
+        Assert.InRange(plain.Sum(b => b), 1, w * 40 / 3);
+
+        var sky = wand.Select([Click(10, 10, tolerance: 24) with { FollowGradients = true }]);
+        Assert.Equal(w * 40, sky.Sum(b => b));
+        Assert.All(sky.Skip(w * 40), b => Assert.Equal(0, b));
+
+        // It only ever adds to what the wand selects without it.
+        Assert.All(Enumerable.Range(0, w * h), i => Assert.True(sky[i] >= plain[i]));
+        var everywhere = wand.Select([Click(10, 10, tolerance: 24, connected: false) with { FollowGradients = true }]);
+        Assert.Equal(w * 40, everywhere.Sum(b => b));
+    }
+
+    // ---- Wand: refining ----
+
+    private static MagicWand Plain(int w, int h, Int32Rect? area = null, PhotoMask? mask = null) =>
+        new(FromPixels(Enumerable.Repeat(White, w * h).ToArray(), w, h), area ?? new Int32Rect(0, 0, w, h), mask);
+
+    private static BrushStroke Stroke(double radius, bool erase, params Point[] points) => new([.. points], radius, erase);
+
+    [Fact]
+    public void The_brush_paints_into_and_out_of_the_selection()
+    {
+        const int w = 40, h = 30;
+        var wand = Plain(w, h, new Int32Rect(0, 0, 30, 30));
+        bool At(byte[] s, int x, int y) => s[y * w + x] == 1;
+
+        var painted = wand.Select([Stroke(3, false, new(5, 15), new(35, 15))]);
+        Assert.True(At(painted, 20, 12)); // its middle is 2.5 from the line
+        Assert.False(At(painted, 20, 11)); // 3.5
+        Assert.True(At(painted, 3, 15)); // round ends
+        Assert.False(At(painted, 1, 15));
+        Assert.False(At(painted, 31, 15)); // outside the area that can be selected
+
+        // Painting out, after a click that selected everything.
+        var rubbed = wand.Select([Click(0, 0), Stroke(2, true, new Point(10, 10))]);
+        Assert.False(At(rubbed, 10, 10));
+        Assert.True(At(rubbed, 13, 10));
+        Assert.Equal(30 * 30 - 12, rubbed.Sum(b => b)); // a disc of 12 pixels
+
+        // A single point is a dot, and a click that starts again forgets the strokes.
+        Assert.Equal(4, wand.Select([Stroke(1, false, new Point(20, 20))]).Sum(b => b));
+        Assert.Equal(900, wand.Select([Stroke(1, false, new Point(20, 20)), Click(0, 0)]).Sum(b => b));
+    }
+
+    [Fact]
+    public void Grow_and_shrink_move_the_edge_evenly()
+    {
+        const int w = 41, h = 41;
+        var wand = Plain(w, h);
+        var square = Stroke(0.5, false, Enumerable.Range(18, 5).SelectMany(y => Enumerable.Range(18, 5).Select(x => new Point(x + 0.5, y + 0.5))).ToArray());
+        bool At(byte[] s, int x, int y) => s[y * w + x] == 1;
+        Assert.Equal(25, wand.Select([square]).Sum(b => b));
+
+        var grown = wand.Select([square, new GrowStep(3)]);
+        Assert.True(At(grown, 15, 20) && At(grown, 25, 20) && At(grown, 20, 15) && At(grown, 20, 25)); // 3 straight out
+        Assert.False(At(grown, 14, 20) || At(grown, 26, 20));
+        Assert.True(At(grown, 16, 16)); // corners are rounded: 2 diagonally is near enough
+        Assert.False(At(grown, 15, 15)); // 3 diagonally is not
+
+        var back = wand.Select([square, new GrowStep(3), new GrowStep(-3)]);
+        Assert.Equal(25, back.Sum(b => b));
+        Assert.Equal(1, wand.Select([square, new GrowStep(-2)]).Sum(b => b)); // only the middle
+        Assert.Equal(0, wand.Select([square, new GrowStep(-3)]).Sum(b => b));
+
+        // The photo's edges do not count as unselected: a band along the left side only loses its right edge.
+        Assert.Equal(41 * 41, wand.Select([Click(0, 0), new GrowStep(-2)]).Sum(b => b));
+        var band = Stroke(0.5, false, Enumerable.Range(0, 41).SelectMany(y => Enumerable.Range(0, 10).Select(x => new Point(x + 0.5, y + 0.5))).ToArray());
+        Assert.Equal(8 * 41, wand.Select([band, new GrowStep(-2)]).Sum(b => b));
+    }
+
+    [Fact]
+    public void Invert_selects_everything_else_that_is_visible()
+    {
+        var alpha = Enumerable.Repeat((byte)255, 48).ToArray();
+        alpha[5 * 8 + 7] = 0; // a corner that was cut away already
+        var wand = new MagicWand(Picture(Islands), new Int32Rect(0, 0, 8, 6), PhotoMask.FromAlpha(alpha, 8, 6));
+        var outer = wand.Select([Click(0, 0)]);
+        Assert.Equal(23, outer.Sum(b => b));
+        var inverted = wand.Select([Click(0, 0), new InvertStep()]);
+        Assert.Equal(24, inverted.Sum(b => b)); // the red ring and the white inside it
+        Assert.Equal(0, inverted[5 * 8 + 7]);
+        Assert.Equal(48 - 1, wand.Select([new InvertStep()]).Sum(b => b));
+        Assert.Equal(outer, wand.Select([Click(0, 0), new InvertStep(), new InvertStep()]));
+    }
+
+    [Fact]
+    public void The_wand_tool_brush_grows_shrinks_and_takes_steps_back() => OnUiThread(async () =>
+    {
+        var document = CanvasDocument.FromPhoto(new LoadedPhoto("p", FromPixels(Enumerable.Repeat(White, 100 * 100).ToArray(), 100, 100)));
+        document.Select(document.TargetPhoto);
+        var tool = new WandTool(document, document.TargetPhoto!) { Brushing = true, BrushSize = 10, GrowBy = 2 };
+        try
+        {
+            var toScreen = Matrix.Identity;
+            Assert.True(tool.PointerDown(new Point(20, 50), toScreen, ModifierKeys.None, 1));
+            tool.PointerMove(new Point(50, 50), toScreen, ModifierKeys.None);
+            tool.PointerMove(new Point(80, 50), toScreen, ModifierKeys.None);
+            tool.Brushing = false; // not in the middle of a stroke
+            Assert.True(tool.Brushing);
+            tool.PointerUp(cancelled: false);
+            await tool.WhenIdleAsync();
+            Assert.True(tool.HasSelection);
+
+            // Taking away with Alt, and Esc during a stroke.
+            tool.PointerDown(new Point(50, 50), toScreen, ModifierKeys.Alt, 1);
+            tool.PointerMove(new Point(50, 60), toScreen, ModifierKeys.None);
+            tool.PointerUp(cancelled: true);
+
+            tool.Grow();
+            tool.Grow(); // one step of 4
+            tool.Invert();
+            Assert.True(tool.UndoClick());
+            Assert.True(tool.UndoClick());
+            Assert.True(tool.UndoClick());
+            Assert.False(tool.UndoClick());
+            Assert.False(tool.HasSteps);
+
+            // A real cut after brushing: the stroke is 10 wide and 70 long with round ends.
+            tool.PointerDown(new Point(20, 50), toScreen, ModifierKeys.None, 1);
+            tool.PointerMove(new Point(80, 50), toScreen, ModifierKeys.None);
+            tool.PointerUp(cancelled: false);
+            tool.Softness = 0;
+            await tool.CutAsync(keepSelection: true);
+            var kept = document.TargetPhoto!.Mask!.ToAlpha().Count(a => a == 255);
+            Assert.InRange(kept, 60 * 10 + 70, 60 * 10 + 85);
+        }
+        finally
+        {
+            (tool.Softness, tool.GrowBy) = (1, 3); // kept for the next wand
+        }
+    });
+
+    [Fact]
+    public void Dragging_sideways_after_a_click_changes_its_tolerance() => OnUiThread(async () =>
+    {
+        var document = CanvasDocument.FromPhoto(new LoadedPhoto("p", Picture(Islands)));
+        document.Select(document.TargetPhoto);
+        var tool = new WandTool(document, document.TargetPhoto!) { Tolerance = 10 };
+        var toScreen = Matrix.Identity;
+        toScreen.Scale(10, 10);
+        try
+        {
+            Assert.True(tool.PointerDown(new Point(5, 5), toScreen, ModifierKeys.None, 1));
+            Assert.Equal("Tolerance: 10", tool.Tip);
+            tool.PointerMove(new Point(45, 9), toScreen, ModifierKeys.None);
+            Assert.Equal(30, tool.Tolerance);
+            tool.PointerMove(new Point(-1000, 9), toScreen, ModifierKeys.None);
+            Assert.Equal(0, tool.Tolerance);
+            tool.PointerMove(new Point(5000, 9), toScreen, ModifierKeys.None);
+            Assert.Equal(WandTool.MaxTolerance, tool.Tolerance);
+            tool.PointerUp(cancelled: false);
+            Assert.Null(tool.Tip);
+            await tool.WhenIdleAsync();
+            Assert.True(tool.HasSelection);
+
+            // Esc during the drag puts the tolerance back.
+            tool.PointerDown(new Point(5, 5), toScreen, ModifierKeys.None, 1);
+            tool.PointerMove(new Point(-200, 5), toScreen, ModifierKeys.None);
+            tool.PointerUp(cancelled: true);
+            Assert.Equal(WandTool.MaxTolerance, tool.Tolerance);
+            await tool.WhenIdleAsync();
+        }
+        finally
+        {
+            tool.Tolerance = 32; // the setting is kept for the next wand
+        }
+    });
 
     [Theory]
     [InlineData(true, 1)]
@@ -452,10 +663,16 @@ public class CutoutTests
         var tool = new WandTool(document, document.TargetPhoto!) { Softness = 0, Tolerance = 10, Connected = true };
         s.StartTool(tool);
 
-        s.PointerDown(At(s, 0.5, 0.5), 1);
+        void Click(double x, double y, ModifierKeys modifiers = ModifierKeys.None)
+        {
+            s.PointerDown(At(s, x, y), 1, modifiers);
+            s.PointerUp();
+        }
+
+        Click(0.5, 0.5);
         await tool.WhenIdleAsync();
         Assert.True(tool.HasSelection);
-        s.PointerDown(At(s, 3.5, 2.5), 1, ModifierKeys.Shift);
+        Click(3.5, 2.5, ModifierKeys.Shift);
         await tool.WhenIdleAsync();
         Assert.True(tool.UndoClick());
         await tool.CutAsync(keepSelection: false);
@@ -468,11 +685,11 @@ public class CutoutTests
         await tool.WhenIdleAsync();
 
         // Asking for a cut straight after a click has to wait for the selection.
-        s.PointerDown(At(s, 1.5, 1.5), 1);
+        Click(1.5, 1.5);
         await tool.CutAsync(keepSelection: true);
         Assert.Equal(16, document.TargetPhoto!.Mask!.ToAlpha().Count(a => a == 255));
 
-        s.PointerDown(At(s, 1.5, 1.5), 1);
+        Click(1.5, 1.5);
         await tool.CutAsync(keepSelection: false);
         Assert.NotNull(tool.Message); // nothing would be left
         Assert.Equal(16, document.TargetPhoto!.Mask!.ToAlpha().Count(a => a == 255));

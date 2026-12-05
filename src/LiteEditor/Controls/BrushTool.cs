@@ -1,0 +1,508 @@
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using LiteEditor.Imaging;
+using LiteEditor.Models;
+
+namespace LiteEditor.Controls;
+
+public enum BrushMode { Paint, Smudge, Clone }
+
+/// <summary>
+/// A round brush with an edge that fades as much as asked. It paints a colour, smudges colours along
+/// the stroke, or paints copies of another spot. It works on what can be seen, and puts the result on
+/// the selected mask layer (a new one if none is selected) as one patch per stroke, so the photos
+/// underneath never change. Each stroke is one undo step.
+/// </summary>
+public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorTool(document), IColorTool
+{
+    public const double MinSize = 2, MaxSize = 500;
+
+    // Enough for a full-size photo canvas, and a limit on memory for very large ones.
+    private const double MaxPixels = 16_000_000;
+
+    // Remembered until the app closes.
+    private static double? _size;
+    private static double _strength = 0.6;
+    private static double _fade = 0.5;
+    private static Color _color = Colors.Black;
+
+    private BrushMode _mode = mode;
+    private Work? _work;
+    private bool _stroking;
+    private Point _lastDab;
+    private Int32Rect _dirty = Int32Rect.Empty;
+    private Int32Rect _shown = Int32Rect.Empty;
+
+    // What the smudge carries along: one colour per pixel of the brush, as premultiplied BGRA.
+    private float[] _carried = [];
+    private bool[] _carrying = [];
+    private int _carriedSide;
+
+    // Where clone copies from, in canvas pixels, and how far that is from where it paints once a stroke has begun.
+    private Point? _source;
+    private Vector? _offset;
+
+    public BrushMode Mode
+    {
+        get => _mode;
+        set
+        {
+            _mode = value;
+            Message = null;
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>Brush diameter in canvas pixels. Until it is chosen, it suits the size of the canvas.</summary>
+    public double Size
+    {
+        get => _size ?? Math.Clamp(Math.Round(Math.Min(Document.State.Width, Document.State.Height) / 20.0), 8, 200);
+        set
+        {
+            _size = Math.Clamp(Math.Round(value), MinSize, MaxSize);
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>For smudging, 0 to 1: how far colours are carried along.</summary>
+    public double Strength
+    {
+        get => _strength;
+        set
+        {
+            _strength = Math.Clamp(value, 0, 1);
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>
+    /// 0 to 1: how much of the brush fades out towards its edge. At 0 the edge is sharp, at 1 the
+    /// brush fades all the way from its middle.
+    /// </summary>
+    public double Fade
+    {
+        get => _fade;
+        set
+        {
+            _fade = Math.Clamp(value, 0, 1);
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>The colour to paint with, opacity included.</summary>
+    public Color Color
+    {
+        get => _color;
+        set
+        {
+            _color = value;
+            RaiseChanged();
+        }
+    }
+
+    public bool UsesColor => Mode == BrushMode.Paint;
+
+    public bool HasSource => _source != null;
+
+    /// <summary>Something the user should know, or null.</summary>
+    public string? Message { get; private set; }
+
+    /// <summary>
+    /// The canvas as it is shown, up to and including the mask layer, in the mask's own coordinates.
+    /// It is changed as the brush moves, and kept for the next stroke while nothing else changes.
+    /// </summary>
+    private sealed class Work
+    {
+        public required CanvasState State;
+        public required Guid MaskId;
+        public required DrawingLayer NewMask; // added with the first stroke when no mask was selected
+        public required bool IsNew;
+        public required Matrix CanvasToPixels;
+        public required Rect Area; // in drawing coordinates
+        public required double Resolution;
+        public required int Width, Height;
+        public required uint[] Pixels, Before;
+        public required byte[] Cover;
+        public required WriteableBitmap Display;
+    }
+
+    public override bool PointerDown(Point screen, Matrix toScreen, ModifierKeys modifiers, int clickCount)
+    {
+        var p = ToPixels(screen, toScreen);
+        if (Mode == BrushMode.Clone && modifiers.HasFlag(ModifierKeys.Alt))
+        {
+            (_source, _offset, Message) = (p, null, null);
+            RaiseChanged();
+            return false;
+        }
+        if (Mode == BrushMode.Clone && _source == null)
+        {
+            Message = "First Alt-click the spot to copy from.";
+            RaiseChanged();
+            return false;
+        }
+        if (!Document.State.Bounds.Contains(p)) return false;
+
+        Message = null;
+        var canvas = _work = Prepare();
+        if (Mode == BrushMode.Clone) _offset ??= _source - p;
+        _carriedSide = 0;
+        _stroking = true;
+        _lastDab = canvas.CanvasToPixels.Transform(p);
+        if (Mode == BrushMode.Paint) PaintAlong(canvas, _lastDab, _lastDab);
+        else Dab(canvas, _lastDab);
+        Show(canvas);
+        RaiseChanged();
+        return true;
+    }
+
+    public override void PointerMove(Point screen, Matrix toScreen, ModifierKeys modifiers)
+    {
+        if (!_stroking || _work is not { } canvas) return;
+        var p = canvas.CanvasToPixels.Transform(ToPixels(screen, toScreen));
+        if (Mode == BrushMode.Paint)
+        {
+            if ((p - _lastDab).Length < 0.5) return;
+            PaintAlong(canvas, _lastDab, p);
+            _lastDab = p;
+            Show(canvas);
+            RaiseChanged();
+            return;
+        }
+        var spacing = Math.Max(1, Radius(canvas) / 4);
+        var travel = p - _lastDab;
+        var steps = (int)(travel.Length / spacing);
+        if (steps == 0) return;
+        travel *= spacing / travel.Length;
+        for (var i = 0; i < steps; i++)
+        {
+            _lastDab += travel;
+            Dab(canvas, _lastDab);
+        }
+        Show(canvas);
+        RaiseChanged();
+    }
+
+    public override void PointerUp(bool cancelled)
+    {
+        if (!_stroking || _work is not { } canvas) return;
+        _stroking = false;
+        var dirty = _dirty;
+        _dirty = Int32Rect.Empty;
+        if (dirty.IsEmpty) return;
+
+        var patch = cancelled ? null : MakePatch(canvas, dirty, Mode == BrushMode.Paint ? Color : null);
+        for (var y = dirty.Y; y < dirty.Y + dirty.Height; y++)
+        {
+            var row = y * canvas.Width + dirty.X;
+            canvas.Cover.AsSpan(row, dirty.Width).Clear();
+            // Undone, or kept as what the canvas now shows for the next stroke.
+            if (patch == null) Array.Copy(canvas.Before, row, canvas.Pixels, row, dirty.Width);
+            else Array.Copy(canvas.Pixels, row, canvas.Before, row, dirty.Width);
+        }
+        canvas.Display.WritePixels(dirty, canvas.Pixels, canvas.Width * 4, dirty.X, dirty.Y);
+
+        if (patch != null)
+        {
+            var state = Document.State;
+            var mask = canvas.IsNew ? canvas.NewMask : state.Layers.Find(l => l.Id == canvas.MaskId) as DrawingLayer;
+            if (mask != null)
+            {
+                var changed = mask.WithFill(patch) with { Hidden = false };
+                Document.Apply(canvas.IsNew ? state with { Layers = state.Layers.Add(changed) } : Document.WithLayer(changed));
+                Document.Select(changed);
+                canvas.IsNew = false;
+                canvas.State = Document.State;
+            }
+        }
+        RaiseChanged();
+    }
+
+    /// <summary>The canvas to work on, rendered again only when something has changed since the last stroke.</summary>
+    private Work Prepare()
+    {
+        var state = Document.State;
+        var selected = Document.SelectedLayer is DrawingLayer { IsMask: true } m ? m : null;
+        if (_work is { } kept && ReferenceEquals(kept.State, state) && (selected == null ? kept.IsNew : kept.MaskId == selected.Id))
+            return kept;
+
+        var mask = selected ?? Document.NewMask();
+        var index = selected == null ? state.Layers.Count : state.Layers.IndexOf(selected) + 1;
+        var shown = state with { Layers = state.Layers.GetRange(0, index).ConvertAll(l => l.Id == mask.Id ? l with { Hidden = false } : l) };
+
+        var canvasToDrawing = mask.DrawingToCanvas;
+        canvasToDrawing.Invert();
+        var c = state.Bounds;
+        Point[] corners = [c.TopLeft, c.TopRight, c.BottomRight, c.BottomLeft];
+        canvasToDrawing.Transform(corners);
+        var area = new Rect(new Point(corners.Min(p => p.X), corners.Min(p => p.Y)), new Point(corners.Max(p => p.X), corners.Max(p => p.Y)));
+        var resolution = Math.Min(mask.Scale, Math.Sqrt(MaxPixels / (area.Width * area.Height)));
+        var width = Math.Max(1, (int)Math.Ceiling(area.Width * resolution));
+        var height = Math.Max(1, (int)Math.Ceiling(area.Height * resolution));
+        var toPixels = canvasToDrawing;
+        toPixels.Translate(-area.X, -area.Y);
+        toPixels.Scale(resolution, resolution);
+
+        var pixels = CanvasRenderer.RenderPixels(shown, toPixels, width, height);
+        var display = new WriteableBitmap(width, height, 96, 96, PixelFormats.Pbgra32, null);
+        display.WritePixels(new Int32Rect(0, 0, width, height), pixels, width * 4, 0);
+        return new Work
+        {
+            State = state, MaskId = mask.Id, NewMask = mask, IsNew = selected == null,
+            CanvasToPixels = toPixels, Area = area, Resolution = resolution, Width = width, Height = height,
+            Pixels = pixels, Before = (uint[])pixels.Clone(), Cover = new byte[pixels.Length], Display = display,
+        };
+    }
+
+    private double Radius(Work canvas) => Math.Max(0.5, Size / 2 * canvas.Resolution * Document.State.Layers.Find(l => l.Id == canvas.MaskId) switch
+    {
+        DrawingLayer d => d.Scale,
+        _ => 1,
+    });
+
+    /// <summary>
+    /// Full strength in the middle of the brush, fading out smoothly over the outer part that
+    /// <paramref name="fade"/> asks for, and at least over one pixel, so that even a sharp edge is smooth.
+    /// </summary>
+    /// <param name="distance">From the middle, as a part of the radius.</param>
+    internal static double Weight(double distance, double fade, double radius)
+    {
+        var edge = Math.Clamp(Math.Max(fade, 1 / radius), 1e-6, 1);
+        if (distance <= 1 - edge) return 1;
+        if (distance >= 1) return 0;
+        var u = (1 - distance) / edge;
+        return u * u * (3 - 2 * u);
+    }
+
+    private void Dab(Work canvas, Point center)
+    {
+        var r = Radius(canvas);
+        int left = Math.Max(0, (int)Math.Floor(center.X - r)), right = Math.Min(canvas.Width - 1, (int)Math.Ceiling(center.X + r));
+        int top = Math.Max(0, (int)Math.Floor(center.Y - r)), bottom = Math.Min(canvas.Height - 1, (int)Math.Ceiling(center.Y + r));
+        if (left > right || top > bottom) return;
+
+        // Smudge: what the brush carries, by position within the brush.
+        var reach = (int)Math.Ceiling(r) + 1;
+        var side = 2 * reach + 1;
+        if (_carriedSide != side)
+        {
+            (_carried, _carrying, _carriedSide) = (new float[side * side * 4], new bool[side * side], side);
+        }
+        var (cx, cy) = ((int)Math.Round(center.X), (int)Math.Round(center.Y));
+        var strength = (float)Strength;
+        var fade = Fade;
+
+
+        // Clone: where to copy from, in whole pixels so that copies stay sharp.
+        var offset = _offset is { } o ? canvas.CanvasToPixels.Transform(o) : new Vector();
+        var (ox, oy) = ((int)Math.Round(offset.X), (int)Math.Round(offset.Y));
+
+        Span<float> d = stackalloc float[4], b = stackalloc float[4];
+        for (var y = top; y <= bottom; y++)
+            for (var x = left; x <= right; x++)
+            {
+                var distance = Math.Sqrt((x + 0.5 - center.X) * (x + 0.5 - center.X) + (y + 0.5 - center.Y) * (y + 0.5 - center.Y)) / r;
+                if (distance >= 1) continue;
+                var w = (float)Weight(distance, fade, r);
+                if (w <= 0) continue;
+                var i = y * canvas.Width + x;
+
+                Unpack(canvas.Pixels[i], d);
+                if (Mode == BrushMode.Smudge)
+                {
+                    var k = (y - cy + reach) * side + (x - cx + reach);
+                    if (k < 0 || k >= _carrying.Length) continue;
+                    var carried = _carried.AsSpan(k * 4, 4);
+                    if (!_carrying[k])
+                    {
+                        d.CopyTo(carried);
+                        _carrying[k] = true;
+                    }
+                    for (var ch = 0; ch < 4; ch++) carried[ch] = carried[ch] * strength + d[ch] * (1 - strength);
+                    carried.CopyTo(b);
+                }
+                else
+                {
+                    var (sx, sy) = (x + ox, y + oy);
+                    if (sx < 0 || sy < 0 || sx >= canvas.Width || sy >= canvas.Height) continue;
+                    Unpack(canvas.Before[sy * canvas.Width + sx], b);
+                }
+
+                for (var ch = 0; ch < 4; ch++) d[ch] += (b[ch] - d[ch]) * w;
+                canvas.Pixels[i] = Pack(d);
+                canvas.Cover[i] = Math.Max(canvas.Cover[i], (byte)Math.Round(w * 255));
+            }
+
+        var dab = new Int32Rect(left, top, right - left + 1, bottom - top + 1);
+        _dirty = Union(_dirty, dab);
+        _shown = Union(_shown, dab);
+    }
+
+    /// <summary>
+    /// Paints the brush moved in a straight line from <paramref name="from"/> to <paramref name="to"/>.
+    /// Each pixel is painted by how near it comes to the middle of the brush, so the edge of a stroke
+    /// is as smooth as the edge of the brush. However often the brush passes over a pixel in one
+    /// stroke, it gets no more paint than its nearest pass gave it, so a stroke is even throughout.
+    /// </summary>
+    private void PaintAlong(Work canvas, Point from, Point to)
+    {
+        var r = Radius(canvas);
+        int left = Math.Max(0, (int)Math.Floor(Math.Min(from.X, to.X) - r)), right = Math.Min(canvas.Width - 1, (int)Math.Ceiling(Math.Max(from.X, to.X) + r));
+        int top = Math.Max(0, (int)Math.Floor(Math.Min(from.Y, to.Y) - r)), bottom = Math.Min(canvas.Height - 1, (int)Math.Ceiling(Math.Max(from.Y, to.Y) + r));
+        if (left > right || top > bottom) return;
+
+        // The colour as premultiplied BGRA at full opacity, and how opaque it is.
+        Span<float> paint = [Color.B, Color.G, Color.R, 255];
+        Span<float> d = stackalloc float[4];
+        var opacity = Color.A / 255f;
+        var fade = Fade;
+        var line = to - from;
+        var length2 = line.LengthSquared;
+        for (var y = top; y <= bottom; y++)
+            for (var x = left; x <= right; x++)
+            {
+                var p = new Point(x + 0.5, y + 0.5);
+                var t = length2 == 0 ? 0 : Math.Clamp(Vector.Multiply(p - from, line) / length2, 0, 1);
+                var distance = (p - (from + t * line)).Length / r;
+                if (distance >= 1) continue;
+                var i = y * canvas.Width + x;
+                var cover = (byte)Math.Round(Weight(distance, fade, r) * 255);
+                if (cover <= canvas.Cover[i]) continue;
+                canvas.Cover[i] = cover;
+                Unpack(canvas.Before[i], d);
+                var a = cover / 255f * opacity;
+                for (var ch = 0; ch < 4; ch++) d[ch] += (paint[ch] - d[ch]) * a;
+                canvas.Pixels[i] = Pack(d);
+            }
+
+        var area = new Int32Rect(left, top, right - left + 1, bottom - top + 1);
+        _dirty = Union(_dirty, area);
+        _shown = Union(_shown, area);
+    }
+
+    private void Show(Work canvas)
+    {
+        if (_shown.IsEmpty) return;
+        canvas.Display.WritePixels(_shown, canvas.Pixels, canvas.Width * 4, _shown.X, _shown.Y);
+        _shown = Int32Rect.Empty;
+    }
+
+    /// <summary>
+    /// What the stroke changed, as an image that gives exactly the new pixels when laid over the
+    /// old ones. Its edge fades out as far as the colours allow, so it blends in. Paint is kept as
+    /// the paint alone, so it stays the same whatever is underneath. Null if nothing changed.
+    /// </summary>
+    private static ImagePatch? MakePatch(Work canvas, Int32Rect dirty, Color? paint)
+    {
+        var patch = new uint[dirty.Width * dirty.Height];
+        var changed = false;
+        Span<float> n = stackalloc float[4], o = stackalloc float[4];
+        for (var y = 0; y < dirty.Height; y++)
+            for (var x = 0; x < dirty.Width; x++)
+            {
+                var i = (dirty.Y + y) * canvas.Width + dirty.X + x;
+                if (canvas.Cover[i] == 0) continue;
+                if (paint is { } c)
+                {
+                    var a = canvas.Cover[i] / 255f * c.A / 255f;
+                    if (a <= 0) continue;
+                    changed = true;
+                    patch[y * dirty.Width + x] = Pack([c.B * a, c.G * a, c.R * a, 255 * a]);
+                    continue;
+                }
+                var (now, old) = (canvas.Pixels[i], canvas.Before[i]);
+                changed |= now != old;
+                if (now >> 24 != 255 || old >> 24 != 255)
+                {
+                    patch[y * dirty.Width + x] = now; // over transparency: just the new pixel
+                    continue;
+                }
+
+                // The least opacity with which some colour over the old one gives the new one.
+                Unpack(now, n);
+                Unpack(old, o);
+                var alpha = canvas.Cover[i] / 255f;
+                for (var ch = 0; ch < 3; ch++)
+                {
+                    if (n[ch] > o[ch]) alpha = Math.Max(alpha, (n[ch] - o[ch]) / (255 - o[ch]));
+                    else if (n[ch] < o[ch]) alpha = Math.Max(alpha, (o[ch] - n[ch]) / o[ch]);
+                }
+                for (var ch = 0; ch < 3; ch++) n[ch] = Math.Clamp(n[ch] - o[ch] * (1 - alpha), 0, alpha * 255);
+                n[3] = alpha * 255;
+                patch[y * dirty.Width + x] = Pack(n);
+            }
+        if (!changed) return null;
+
+        var area = new Rect(
+            canvas.Area.X + dirty.X / canvas.Resolution, canvas.Area.Y + dirty.Y / canvas.Resolution,
+            dirty.Width / canvas.Resolution, dirty.Height / canvas.Resolution);
+        return ImagePatch.FromPixels(patch, dirty.Width, dirty.Height, area);
+    }
+
+    private static void Unpack(uint p, Span<float> c)
+    {
+        c[0] = p & 255;
+        c[1] = p >> 8 & 255;
+        c[2] = p >> 16 & 255;
+        c[3] = p >> 24;
+    }
+
+    private static uint Pack(ReadOnlySpan<float> c)
+    {
+        static uint Byte(float v) => (uint)Math.Clamp((int)MathF.Round(v), 0, 255);
+        var a = Byte(c[3]);
+        // Premultiplied colours never exceed their opacity.
+        return a << 24 | Math.Min(Byte(c[2]), a) << 16 | Math.Min(Byte(c[1]), a) << 8 | Math.Min(Byte(c[0]), a);
+    }
+
+    private static Int32Rect Union(Int32Rect a, Int32Rect b)
+    {
+        if (a.IsEmpty) return b;
+        if (b.IsEmpty) return a;
+        int left = Math.Min(a.X, b.X), top = Math.Min(a.Y, b.Y);
+        return new Int32Rect(left, top, Math.Max(a.X + a.Width, b.X + b.Width) - left, Math.Max(a.Y + a.Height, b.Y + b.Height) - top);
+    }
+
+    public override void Draw(DrawingContext dc, Matrix toScreen)
+    {
+        // The stroke in progress. Once it is finished, it is part of the mask layer.
+        if (!_stroking || _work is not { } canvas || _dirty.IsEmpty) return;
+        var m = canvas.CanvasToPixels;
+        m.Invert();
+        m.Append(toScreen);
+        dc.PushTransform(new MatrixTransform(m));
+        dc.PushClip(new RectangleGeometry(new Rect(_dirty.X, _dirty.Y, _dirty.Width, _dirty.Height)));
+        dc.DrawImage(canvas.Display, new Rect(0, 0, canvas.Width, canvas.Height));
+        dc.Pop();
+        dc.Pop();
+    }
+
+    private static readonly Pen Dark = Frozen(new Pen(new SolidColorBrush(Color.FromArgb(160, 0, 0, 0)), 3));
+    private static readonly Pen Light = Frozen(new Pen(Brushes.White, 1.2));
+
+    private static Pen Frozen(Pen pen)
+    {
+        pen.Freeze();
+        return pen;
+    }
+
+    public override void DrawPointer(DrawingContext dc, Point screen, Matrix toScreen)
+    {
+        var radius = Math.Max(2, Size / 2 * toScreen.M11);
+        dc.DrawEllipse(null, Dark, screen, radius, radius);
+        dc.DrawEllipse(null, Light, screen, radius, radius);
+
+        if (Mode != BrushMode.Clone || _source is not { } source) return;
+        var at = _offset is { } o ? screen + toScreen.Transform(o) : toScreen.Transform(source);
+        foreach (var pen in new[] { Dark, Light })
+        {
+            dc.DrawEllipse(null, pen, at, radius, radius);
+            dc.DrawLine(pen, at - new Vector(7, 0), at + new Vector(7, 0));
+            dc.DrawLine(pen, at - new Vector(0, 7), at + new Vector(0, 7));
+        }
+    }
+
+    public override Cursor CursorAt(Point screen, Matrix toScreen) => Cursors.Cross;
+}

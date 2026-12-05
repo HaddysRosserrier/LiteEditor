@@ -5,10 +5,11 @@
     <StackPanel Margin="16">
         <TextBlock Style="{StaticResource Heading}" Text="Fill bucket" />
         <TextBlock Style="{StaticResource Muted}"
-                   Text="Click to fill: the background, a box, a pen line, a shape closed in by pen lines, or an area of similar colour in a photo." />
+                   Text="Click to fill: the background, a box, a pen line, a shape closed in by pen lines, or an area of similar colour in a photo. Alt-click, or I, takes a colour from the canvas." />
 
         <TextBlock Style="{StaticResource FieldLabel}" Text="Colour" Margin="0,14,0,3" />
         <controls:ColorButton x:Name="ColorBox" Committed="Color_Committed" AutomationProperties.Name="Fill colour" />
+        <controls:PaletteStrip Color="{Binding Color, ElementName=ColorBox}" Margin="0,8,0,0" Picked="Palette_Picked" />
         <DockPanel Margin="0,14,0,0">
             <TextBlock x:Name="ToleranceText" DockPanel.Dock="Right" />
             <TextBlock Text="Tolerance in photos" />

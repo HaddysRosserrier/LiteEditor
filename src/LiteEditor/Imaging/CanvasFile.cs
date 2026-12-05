@@ -20,10 +20,11 @@ public static class CanvasFile
     public const string Extension = ".lite";
     public const string Filter = "LiteEditor canvas|*" + Extension;
 
-    // Version 2 added crops and cut-outs, version 3 boxes, version 4 drawings and paint, and version 5
-    // hidden layers and mask layers. Each canvas is written as the lowest version that can hold it,
-    // so that older copies can open as much as possible.
-    private const int CurrentVersion = 5;
+    // Version 2 added crops and cut-outs, version 3 boxes, version 4 drawings and paint, version 5
+    // hidden layers and mask layers, and version 6 pixels changed with the smudge and clone brush.
+    // Each canvas is written as the lowest version that can hold it, so that older copies can open as
+    // much as possible.
+    private const int CurrentVersion = 6;
     private const string LayoutEntry = "canvas.json";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -64,7 +65,9 @@ public static class CanvasFile
     /// <param name="Points">x and y of each point, one after the other.</param>
     private sealed record StrokeEntry(string Color, double Width, double[] Points);
 
-    private sealed record FillEntry(string Color, string Mask, int MaskWidth, int MaskHeight, double X, double Y, double Width, double Height);
+    /// <param name="Patch">True for brushed pixels: then Mask is a colour image and Color is not used.</param>
+    private sealed record FillEntry(string Color, string Mask, int MaskWidth, int MaskHeight, double X, double Y, double Width, double Height,
+        bool? Patch = null);
 
     private sealed record Crop(int X, int Y, int Width, int Height);
 
@@ -95,12 +98,27 @@ public static class CanvasFile
             return name;
         }
 
+        var patches = 0;
+        string AddPatch(ImagePatch p)
+        {
+            var name = $"patches/{++patches}.png";
+            using var entry = zip.CreateEntry(name, CompressionLevel.NoCompression).Open();
+            entry.Write(p.Png);
+            return name;
+        }
+
         var drawings = state.Layers.OfType<DrawingLayer>().Select(d => new DrawingEntry(
             state.Layers.IndexOf(d), d.Name, d.Center.X, d.Center.Y, d.Size.Width, d.Size.Height, d.Rotation,
             d.Origin.X, d.Origin.Y, d.BaseSize.Width, d.BaseSize.Height,
             [.. d.Strokes.Select(s => new StrokeEntry(s.Color.ToString(), s.Width, [.. s.Points.SelectMany(p => new[] { p.X, p.Y })]))],
-            [.. d.Fills.Select(f => new FillEntry(f.Color.ToString(), AddMask(f.Mask), f.Mask.Width, f.Mask.Height,
-                f.Area.X, f.Area.Y, f.Area.Width, f.Area.Height))],
+            [.. d.Fills.Select(f => f switch
+            {
+                AreaFill fill => new FillEntry(fill.Color.ToString(), AddMask(fill.Mask), fill.Mask.Width, fill.Mask.Height,
+                    f.Area.X, f.Area.Y, f.Area.Width, f.Area.Height),
+                ImagePatch patch => new FillEntry("#00000000", AddPatch(patch), patch.PixelWidth, patch.PixelHeight,
+                    f.Area.X, f.Area.Y, f.Area.Width, f.Area.Height, true),
+                _ => throw new NotSupportedException(),
+            })],
             HiddenEntry(d), d.IsMask ? true : null)).ToArray();
 
         foreach (var l in state.Layers.OfType<PhotoLayer>())
@@ -119,7 +137,8 @@ public static class CanvasFile
             photos.Add(new PhotoEntry(l.Name, file, l.Center.X, l.Center.Y, l.Size.Width, l.Size.Height, l.Rotation, crop, mask, paints, HiddenEntry(l)));
         }
 
-        var version = state.Layers.Any(l => l.Hidden || l.IsPinned) ? 5
+        var version = patches > 0 ? 6
+            : state.Layers.Any(l => l.Hidden || l.IsPinned) ? 5
             : drawings.Length > 0 || state.Layers.Any(l => l is PhotoLayer { Paints.IsEmpty: false }) ? 4
             : boxes.Length > 0 ? 3
             : state.Layers.Any(l => l is PhotoLayer { Cutout: not null }) ? 2 : 1;
@@ -193,11 +212,17 @@ public static class CanvasFile
 
             // Boxes and drawings know their place among the photos. Added from the back, each one fits in.
             var placed = (layout.Boxes ?? []).Select(b => (b.Index, Layer: (Func<Layer>)(() => ToBox(b))))
-                .Concat((layout.Drawings ?? []).Select(d => (d.Index, Layer: (Func<Layer>)(() => ToDrawing(d, ReadFillMask)))));
+                .Concat((layout.Drawings ?? []).Select(d => (d.Index, Layer: (Func<Layer>)(() => ToDrawing(d, ReadFillMask, ReadPatch)))));
             foreach (var (index, layer) in placed.OrderBy(p => p.Index))
             {
                 if (index < 0 || index > layers.Count) throw Damaged();
                 layers.Insert(index, layer());
+            }
+
+            ImagePatch ReadPatch(FillEntry f)
+            {
+                if (f.MaskWidth is < 1 or > 20_000 || f.MaskHeight is < 1 or > 20_000) throw Damaged();
+                return ImagePatch.FromPng(Read(zip, f.Mask), f.MaskWidth, f.MaskHeight, new Rect(f.X, f.Y, f.Width, f.Height));
             }
 
             PhotoMask ReadFillMask(string name, int width, int height)
@@ -241,7 +266,7 @@ public static class CanvasFile
         };
     }
 
-    private static DrawingLayer ToDrawing(DrawingEntry d, Func<string, int, int, PhotoMask> readMask)
+    private static DrawingLayer ToDrawing(DrawingEntry d, Func<string, int, int, PhotoMask> readMask, Func<FillEntry, ImagePatch> readPatch)
     {
         if (!(d.Width > 0 && d.Height > 0 && d.BaseWidth > 0 && d.BaseHeight > 0)
             || d.Strokes.Any(s => !(s.Width > 0) || s.Points.Length < 2 || s.Points.Length % 2 != 0)
@@ -257,8 +282,8 @@ public static class CanvasFile
             Strokes = [.. d.Strokes.Select(s => new PenStroke(
                 [.. Enumerable.Range(0, s.Points.Length / 2).Select(i => new Point(s.Points[2 * i], s.Points[2 * i + 1]))],
                 ToColor(s.Color), s.Width))],
-            Fills = [.. d.Fills.Select(f => new AreaFill(ToColor(f.Color), readMask(f.Mask, f.MaskWidth, f.MaskHeight),
-                new Rect(f.X, f.Y, f.Width, f.Height)))],
+            Fills = [.. d.Fills.Select(f => f.Patch == true ? (AreaItem)readPatch(f)
+                : new AreaFill(ToColor(f.Color), readMask(f.Mask, f.MaskWidth, f.MaskHeight), new Rect(f.X, f.Y, f.Width, f.Height)))],
         };
     }
 

@@ -1,0 +1,60 @@
+﻿<UserControl x:Class="LiteEditor.Controls.BrushPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:controls="clr-namespace:LiteEditor.Controls"
+             xmlns:app="clr-namespace:LiteEditor">
+    <UserControl.Resources>
+        <Style x:Key="Mode" TargetType="RadioButton" BasedOn="{StaticResource Chip}">
+            <Setter Property="Width" Value="Auto" />
+            <Setter Property="Height" Value="30" />
+            <Setter Property="Margin" Value="0,0,6,0" />
+            <Setter Property="FontFamily" Value="Segoe UI" />
+            <Setter Property="Focusable" Value="False" />
+        </Style>
+    </UserControl.Resources>
+    <StackPanel Margin="16">
+        <TextBlock Style="{StaticResource Heading}" Text="Brush" />
+        <UniformGrid Columns="3" Margin="0,0,-6,0">
+            <RadioButton x:Name="PaintButton" Style="{StaticResource Mode}" Content="Paint" Click="Mode_Click" ToolTip="{x:Static app:Tips.BrushPaint}" />
+            <RadioButton x:Name="SmudgeButton" Style="{StaticResource Mode}" Content="Smudge" Click="Mode_Click" ToolTip="{x:Static app:Tips.BrushSmudge}" />
+            <RadioButton x:Name="CloneButton" Style="{StaticResource Mode}" Content="Clone" Click="Mode_Click" ToolTip="{x:Static app:Tips.BrushClone}" />
+        </UniformGrid>
+
+        <StackPanel x:Name="ColorPanel">
+            <TextBlock Style="{StaticResource FieldLabel}" Text="Colour" Margin="0,14,0,3" />
+            <controls:ColorButton x:Name="ColorBox" Committed="Color_Committed" AutomationProperties.Name="Brush colour" />
+            <controls:PaletteStrip Color="{Binding Color, ElementName=ColorBox}" Margin="0,8,0,0" Picked="Palette_Picked" />
+        </StackPanel>
+
+        <DockPanel Margin="0,14,0,0">
+            <TextBlock x:Name="SizeText" DockPanel.Dock="Right" />
+            <TextBlock Text="Size" />
+        </DockPanel>
+        <Slider x:Name="SizeSlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10" IsMoveToPointEnabled="True"
+                Margin="0,5,0,0" ValueChanged="Size_Changed" AutomationProperties.Name="Brush size" ToolTip="Brush diameter in canvas pixels ([ and ])" />
+
+        <DockPanel Margin="0,14,0,0">
+            <TextBlock x:Name="FadeText" DockPanel.Dock="Right" />
+            <TextBlock Text="Fade" />
+        </DockPanel>
+        <Slider x:Name="FadeSlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10" IsMoveToPointEnabled="True"
+                IsSnapToTickEnabled="True" TickFrequency="1" Margin="0,5,0,0" ValueChanged="Fade_Changed"
+                AutomationProperties.Name="Brush fade" ToolTip="How softly the brush fades out towards its edge: 0% is a sharp edge, 100% fades from the middle" />
+
+        <StackPanel x:Name="StrengthPanel">
+            <DockPanel Margin="0,14,0,0">
+                <TextBlock x:Name="StrengthText" DockPanel.Dock="Right" />
+                <TextBlock Text="Strength" />
+            </DockPanel>
+            <Slider x:Name="StrengthSlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10" IsMoveToPointEnabled="True"
+                    IsSnapToTickEnabled="True" TickFrequency="1" Margin="0,5,0,0" ValueChanged="Strength_Changed"
+                    AutomationProperties.Name="Smudge strength" ToolTip="How far colours are carried along" />
+        </StackPanel>
+
+        <TextBlock x:Name="MessageText" Style="{StaticResource Muted}" Margin="0,10,0,0" MinHeight="18" />
+        <Button Content="Done" Margin="0,8,0,0" Click="Done_Click" ToolTip="Enter" />
+        <TextBlock x:Name="HelpText" Style="{StaticResource Muted}" FontSize="12" Margin="0,18,0,0" />
+        <TextBlock Style="{StaticResource Muted}" FontSize="12" Margin="0,10,0,0"
+                   Text="Strokes go onto the mask layer selected under Layers, or a new one, so the photos themselves never change. Hide the mask to compare; the pen's eraser removes whole strokes." />
+    </StackPanel>
+</UserControl>

@@ -1,7 +1,8 @@
 <UserControl x:Class="LiteEditor.Controls.PenPanel"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:controls="clr-namespace:LiteEditor.Controls">
+             xmlns:controls="clr-namespace:LiteEditor.Controls"
+             xmlns:app="clr-namespace:LiteEditor">
     <UserControl.Resources>
         <Style x:Key="Mode" TargetType="RadioButton" BasedOn="{StaticResource Chip}">
             <Setter Property="Width" Value="Auto" />
@@ -14,12 +15,13 @@
     <StackPanel Margin="16">
         <TextBlock Style="{StaticResource Heading}" Text="Pen" />
         <UniformGrid Columns="2" Margin="0,0,-8,0">
-            <RadioButton x:Name="DrawButton" Style="{StaticResource Mode}" Content="Draw" Click="Mode_Click" ToolTip="Draw lines (E switches)" />
-            <RadioButton x:Name="EraseButton" Style="{StaticResource Mode}" Content="Erase" Click="Mode_Click" ToolTip="Remove whole lines and filled areas from the selected drawing or mask layer (E switches)" />
+            <RadioButton x:Name="DrawButton" Style="{StaticResource Mode}" Content="Draw" Click="Mode_Click" ToolTip="{x:Static app:Tips.PenDraw}" />
+            <RadioButton x:Name="EraseButton" Style="{StaticResource Mode}" Content="Erase" Click="Mode_Click" ToolTip="{x:Static app:Tips.PenErase}" />
         </UniformGrid>
 
         <TextBlock Style="{StaticResource FieldLabel}" Text="Colour" Margin="0,14,0,3" />
         <controls:ColorButton x:Name="ColorBox" Committed="Color_Committed" AutomationProperties.Name="Pen colour" />
+        <controls:PaletteStrip Color="{Binding Color, ElementName=ColorBox}" Margin="0,8,0,0" Picked="Palette_Picked" />
         <DockPanel Margin="0,14,0,0">
             <TextBlock x:Name="SizeText" DockPanel.Dock="Right" />
             <TextBlock Text="Size" />
@@ -29,6 +31,6 @@
 
         <Button Content="Done" Margin="0,18,0,0" Click="Done_Click" ToolTip="Enter" />
         <TextBlock Style="{StaticResource Muted}" FontSize="12" Margin="0,18,0,0"
-                   Text="Draw on the canvas. Hold Shift for a straight line. Lines go into the drawing or mask layer selected under Layers. Otherwise everything you draw before pressing Done becomes a new drawing, which you can then move, resize and rotate. To fill a closed shape, use the fill bucket." />
+                   Text="{x:Static app:Tips.PenHelp}" />
     </StackPanel>
 </UserControl>

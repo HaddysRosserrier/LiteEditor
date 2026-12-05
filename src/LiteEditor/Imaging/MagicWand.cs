@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Windows;
 using System.Windows.Media.Imaging;
@@ -6,34 +7,73 @@ namespace LiteEditor.Imaging;
 
 public enum WandMode { Replace, Add, Subtract }
 
-/// <param name="Tolerance">How far each colour channel may differ from the clicked colour, 0 to 255.</param>
+/// <summary>One step in making a selection with <see cref="MagicWand.Select"/>.</summary>
+public abstract record SelectionStep;
+
+/// <param name="Tolerance">
+/// How different a colour may look from the clicked one. One unit is about one step of grey out of 255.
+/// </param>
 /// <param name="Connected">Select only pixels that touch, rather than that colour anywhere in the photo.</param>
-public readonly record struct WandClick(int X, int Y, WandMode Mode, int Tolerance, bool Connected);
+/// <param name="FollowGradients">
+/// Also spread from pixel to pixel while colours change only gradually, such as across a sky that
+/// fades from blue to white. Sharp edges still stop it.
+/// </param>
+public sealed record WandClick(int X, int Y, WandMode Mode, int Tolerance, bool Connected, bool FollowGradients = false) : SelectionStep;
+
+/// <summary>Paints pixels into the selection, or out of it, along a line through points in photo pixels.</summary>
+public sealed record BrushStroke(ImmutableArray<Point> Points, double Radius, bool Erase) : SelectionStep;
+
+/// <summary>Moves the edge of the selection outwards by a number of pixels, or inwards if negative.</summary>
+public sealed record GrowStep(int Pixels) : SelectionStep
+{
+    public const int Max = 200;
+}
+
+/// <summary>Selects what was not selected, and the other way round.</summary>
+public sealed record InvertStep : SelectionStep;
 
 /// <summary>
 /// Selects areas of similar colour in a photo and cuts them out. Holds the photo's pixels
 /// uncompressed, so keep one only while it is being used. Not for use on two threads at once.
 /// </summary>
+/// <remarks>
+/// Colours are compared as CIELAB, where the distance between two colours is close to how different
+/// they look: a change of green counts for more than the same change of blue, and a shade of a
+/// strong colour stays close to it.
+/// </remarks>
 public sealed class MagicWand
 {
+    /// <summary>With <see cref="WandClick.FollowGradients"/>, how much smaller a step between neighbours must be than the tolerance.</summary>
+    private const int GradientStep = 12;
+
+    // CIELAB colours, packed as described at Pack.
     private readonly uint[] _pixels;
     private readonly int _width;
     private readonly int _height;
     private readonly Int32Rect _area;
     private readonly byte[]? _alpha;
 
-    // The result before the latest click, so changing that click's tolerance does not redo the others.
-    private ImmutableList<WandClick> _cachedClicks = [];
+    // The colours averaged with their neighbours, so that noise does not stop gradients being
+    // followed. Made when first needed.
+    private uint[]? _smooth;
+
+    // The result before the latest step, so changing that step (the tolerance of a click, or a
+    // stroke as it is painted) does not redo the others.
+    private ImmutableList<SelectionStep> _cachedSteps = [];
     private byte[]? _cached;
 
     public MagicWand(BitmapSource photo, Int32Rect area, PhotoMask? mask)
         : this(ReadPixels(photo), photo.PixelWidth, photo.PixelHeight, area, mask?.ToAlpha()) { }
 
-    private MagicWand(uint[] pixels, int width, int height, Int32Rect area, byte[]? alpha) =>
-        (_pixels, _width, _height, _area, _alpha) = (pixels, width, height, area, alpha);
+    /// <param name="pixels">Premultiplied BGRA. Replaced by the wand's own form of the colours.</param>
+    private MagicWand(uint[] pixels, int width, int height, Int32Rect area, byte[]? alpha)
+        : this(area, alpha, ToPerceptual(pixels), width, height) { }
+
+    private MagicWand(Int32Rect area, byte[]? alpha, uint[] perceptual, int width, int height) =>
+        (_pixels, _width, _height, _area, _alpha) = (perceptual, width, height, area, alpha);
 
     /// <summary>A wand for the same photo after its cut-out has changed.</summary>
-    public MagicWand With(Int32Rect area, PhotoMask? mask) => new(_pixels, _width, _height, area, mask?.ToAlpha());
+    public MagicWand With(Int32Rect area, PhotoMask? mask) => new(area, mask?.ToAlpha(), _pixels, _width, _height) { _smooth = _smooth };
 
     /// <summary>
     /// The connected area of similar colour around a pixel, as how strongly to paint each pixel, or
@@ -48,6 +88,7 @@ public sealed class MagicWand
     /// <summary>
     /// The connected area of similar colour around a pixel: 1 where it is, 0 elsewhere. Null if
     /// there is none. Only pixels where <paramref name="alpha"/> is above 0 can be part of it.
+    /// <paramref name="pixels"/> (premultiplied BGRA) are overwritten.
     /// </summary>
     internal static byte[]? FindArea(uint[] pixels, int width, int height, Int32Rect area, byte[]? alpha,
         int x, int y, int tolerance)
@@ -69,20 +110,156 @@ public sealed class MagicWand
     // ---- Selecting ----
 
     /// <summary>Returns one byte per photo pixel: 1 where selected. Only visible pixels can be selected.</summary>
-    public byte[] Select(ImmutableList<WandClick> clicks)
+    public byte[] Select(ImmutableList<SelectionStep> steps)
     {
-        if (clicks.Count == 0) return new byte[_pixels.Length];
+        if (steps.Count == 0) return new byte[_pixels.Length];
+        if (steps[^1] is WandClick { Mode: WandMode.Replace } replace) return FindRegion(replace); // the earlier ones do not matter
 
-        var earlier = clicks.RemoveAt(clicks.Count - 1);
-        if (_cached == null || !earlier.SequenceEqual(_cachedClicks))
+        var earlier = steps.RemoveAt(steps.Count - 1);
+        if (_cached == null || !earlier.SequenceEqual(_cachedSteps))
         {
             // Nothing before the latest click that starts a new selection matters.
-            var start = Math.Max(0, earlier.FindLastIndex(c => c.Mode == WandMode.Replace));
+            var start = Math.Max(0, earlier.FindLastIndex(s => s is WandClick { Mode: WandMode.Replace }));
             var selection = new byte[_pixels.Length];
-            for (var i = start; i < earlier.Count; i++) selection = Combine(selection, earlier[i]);
-            (_cached, _cachedClicks) = (selection, earlier);
+            for (var i = start; i < earlier.Count; i++) selection = Apply(selection, earlier[i]);
+            (_cached, _cachedSteps) = (selection, earlier);
         }
-        return Combine(_cached, clicks[^1]);
+        return Apply(_cached, steps[^1]);
+    }
+
+    /// <summary>The selection after one more step. Leaves <paramref name="before"/> as it is.</summary>
+    private byte[] Apply(byte[] before, SelectionStep step) => step switch
+    {
+        WandClick click => Combine(before, click),
+        BrushStroke stroke => Paint(before, stroke),
+        GrowStep grow => Grow(before, Math.Clamp(grow.Pixels, -GrowStep.Max, GrowStep.Max)),
+        InvertStep => Invert(before),
+        _ => throw new ArgumentException($"Unknown step {step}", nameof(step)),
+    };
+
+    // ---- Refining ----
+
+    private byte[] Paint(byte[] before, BrushStroke stroke)
+    {
+        var selection = (byte[])before.Clone();
+        if (stroke.Points.IsEmpty || stroke.Radius <= 0) return selection;
+        var value = (byte)(stroke.Erase ? 0 : 1);
+        var r = stroke.Radius;
+        var points = stroke.Points;
+        for (var k = 0; k < Math.Max(1, points.Length - 1); k++)
+        {
+            var (a, b) = (points[k], points[Math.Min(k + 1, points.Length - 1)]);
+            var ab = b - a;
+            var length2 = ab.LengthSquared;
+            var left = Math.Max(_area.X, (int)Math.Floor(Math.Min(a.X, b.X) - r));
+            var right = Math.Min(_area.X + _area.Width - 1, (int)Math.Ceiling(Math.Max(a.X, b.X) + r));
+            var top = Math.Max(_area.Y, (int)Math.Floor(Math.Min(a.Y, b.Y) - r));
+            var bottom = Math.Min(_area.Y + _area.Height - 1, (int)Math.Ceiling(Math.Max(a.Y, b.Y) + r));
+            for (var y = top; y <= bottom; y++)
+                for (var x = left; x <= right; x++)
+                {
+                    // The distance from the pixel's middle to the nearest point of the line.
+                    var p = new Point(x + 0.5, y + 0.5);
+                    var t = length2 == 0 ? 0 : Math.Clamp(Vector.Multiply(p - a, ab) / length2, 0, 1);
+                    if ((p - (a + t * ab)).LengthSquared <= r * r && IsSelectable(x, y)) selection[y * _width + x] = value;
+                }
+        }
+        return selection;
+    }
+
+    private byte[] Invert(byte[] before)
+    {
+        var selection = new byte[before.Length];
+        Parallel.For(_area.Y, _area.Y + _area.Height, y =>
+        {
+            for (int i = y * _width + _area.X, end = i + _area.Width; i < end; i++)
+                if (before[i] == 0 && (_alpha == null || _alpha[i] > 0)) selection[i] = 1;
+        });
+        return selection;
+    }
+
+    /// <summary>
+    /// Selects what lies within <paramref name="pixels"/> of the selection, or with a negative
+    /// number, unselects what lies that close to something unselected. The photo's own edges do
+    /// not count as unselected, so a selected sky stays against the top of the photo.
+    /// </summary>
+    private byte[] Grow(byte[] before, int pixels)
+    {
+        var selection = (byte[])before.Clone();
+        if (pixels == 0) return selection;
+        var growing = pixels > 0;
+        var reach = Math.Abs(pixels);
+
+        // Only near the selection can anything change.
+        int left = int.MaxValue, top = int.MaxValue, right = -1, bottom = -1;
+        for (var y = _area.Y; y < _area.Y + _area.Height; y++)
+        {
+            var row = before.AsSpan(y * _width + _area.X, _area.Width);
+            var first = row.IndexOf((byte)1);
+            if (first < 0) continue;
+            (top, bottom) = (Math.Min(top, y), y);
+            (left, right) = (Math.Min(left, _area.X + first), Math.Max(right, _area.X + row.LastIndexOf((byte)1)));
+        }
+        if (right < 0) return selection;
+        left = Math.Max(_area.X, left - reach - 1);
+        top = Math.Max(_area.Y, top - reach - 1);
+        right = Math.Min(_area.X + _area.Width - 1, right + reach + 1);
+        bottom = Math.Min(_area.Y + _area.Height - 1, bottom + reach + 1);
+        var (w, h) = (right - left + 1, bottom - top + 1);
+
+        // Distances in thirds of a pixel (3 straight, 4 diagonal), from the nearest pixel that the
+        // edge moves away from: selected ones when growing, unselected ones when shrinking.
+        var limit = 3 * reach;
+        var far = (ushort)(limit + 4);
+        var distance = new ushort[w * h];
+        for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+            {
+                var i = (top + y) * _width + left + x;
+                var from = growing ? before[i] == 1 : before[i] == 0 && (_alpha == null || _alpha[i] > 0);
+                distance[y * w + x] = from ? (ushort)0 : far;
+            }
+        ushort Min(ushort d, int i, int step) => (ushort)Math.Min(d, Math.Min(far, distance[i] + step));
+        for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+            {
+                var i = y * w + x;
+                var d = distance[i];
+                if (d == 0) continue;
+                if (x > 0) d = Min(d, i - 1, 3);
+                if (y > 0)
+                {
+                    d = Min(d, i - w, 3);
+                    if (x > 0) d = Min(d, i - w - 1, 4);
+                    if (x < w - 1) d = Min(d, i - w + 1, 4);
+                }
+                distance[i] = d;
+            }
+        for (var y = h - 1; y >= 0; y--)
+            for (var x = w - 1; x >= 0; x--)
+            {
+                var i = y * w + x;
+                var d = distance[i];
+                if (d == 0) continue;
+                if (x < w - 1) d = Min(d, i + 1, 3);
+                if (y < h - 1)
+                {
+                    d = Min(d, i + w, 3);
+                    if (x < w - 1) d = Min(d, i + w + 1, 4);
+                    if (x > 0) d = Min(d, i + w - 1, 4);
+                }
+                distance[i] = d;
+            }
+
+        for (var y = 0; y < h; y++)
+            for (var x = 0; x < w; x++)
+            {
+                var i = (top + y) * _width + left + x;
+                var near = distance[y * w + x] <= limit;
+                if (growing && near && (_alpha == null || _alpha[i] > 0)) selection[i] = 1;
+                else if (!growing && near) selection[i] = 0;
+            }
+        return selection;
     }
 
     private byte[] Combine(byte[] before, WandClick click)
@@ -109,17 +286,70 @@ public sealed class MagicWand
 
         var own = _pixels[click.Y * _width + click.X];
         var target = AverageAround(click.X, click.Y);
-        if (!IsSimilar(own, target, click.Tolerance)) target = own;
+        var limit = new Limit(click.Tolerance);
+        if (!limit.Allows(own, target)) target = own;
 
         Parallel.For(_area.Y, _area.Y + _area.Height, y =>
         {
             for (int i = y * _width + _area.X, end = i + _area.Width; i < end; i++)
-                if ((_alpha == null || _alpha[i] > 0) && IsSimilar(_pixels[i], target, click.Tolerance)) region[i] = 1;
+                if ((_alpha == null || _alpha[i] > 0) && limit.Allows(_pixels[i], target)) region[i] = 1;
         });
 
-        if (click.Connected) KeepConnected(region, click.X, click.Y);
+        if (click.FollowGradients) FollowGradients(region, click);
+        else if (click.Connected) KeepConnected(region, click.X, click.Y);
         FillSpecks(region);
         return region;
+    }
+
+    /// <summary>
+    /// Grows the region from the click through neighbours that differ only a little from each other,
+    /// as well as through pixels that are already in it. Keeps only what was reached, unless the
+    /// colour is wanted everywhere.
+    /// </summary>
+    /// <remarks>
+    /// Steps are measured on smoothed colours, so that noise does not stop the spread. The plain
+    /// colours must not jump by much either, or smoothing would let it cross thin lines. Next to an
+    /// edge the smoothed colour takes in the other side, so pixels there are taken by their plain
+    /// colour alone, without spreading further from them.
+    /// </remarks>
+    private void FollowGradients(byte[] region, WandClick click)
+    {
+        const byte reached = 2, rim = 3;
+        var step = new Limit(Math.Max(1.0, (double)click.Tolerance / GradientStep));
+        var jump = new Limit(Math.Max(2.0, click.Tolerance / 2.0));
+        var smooth = _smooth ??= Smoothed();
+        var start = click.Y * _width + click.X;
+        region[start] = reached;
+        var todo = new Stack<int>();
+        todo.Push(start);
+        while (todo.TryPop(out var i))
+        {
+            var (x, y) = (i % _width, i / _width);
+            var (colour, own) = (smooth[i], _pixels[i]);
+            if (x > _area.X) Reach(i - 1);
+            if (x < _area.X + _area.Width - 1) Reach(i + 1);
+            if (y > _area.Y) Reach(i - _width);
+            if (y < _area.Y + _area.Height - 1) Reach(i + _width);
+
+            void Reach(int n)
+            {
+                if (region[n] == reached || _alpha != null && _alpha[n] == 0) return;
+                // Against the neighbour's smoothed colour as well, which is free of its noise.
+                var close = jump.Allows(_pixels[n], own) || jump.Allows(_pixels[n], colour);
+                if (region[n] == 1 || close && step.Allows(smooth[n], colour))
+                {
+                    region[n] = reached;
+                    todo.Push(n);
+                }
+                else if (close) region[n] = rim;
+            }
+        }
+        var everywhere = !click.Connected;
+        Parallel.For(0, _height, y =>
+        {
+            foreach (ref var r in region.AsSpan(y * _width, _width))
+                r = (byte)(r is reached or rim || everywhere && r == 1 ? 1 : 0);
+        });
     }
 
     /// <summary>The average of the pixels around a click, so a single noisy pixel does not decide the colour.</summary>
@@ -132,18 +362,106 @@ public sealed class MagicWand
             {
                 if (!IsSelectable(nx, ny)) continue;
                 count++;
-                for (var c = 0; c < 4; c++) sums[c] += (int)(_pixels[ny * _width + nx] >> c * 8 & 255);
+                var p = _pixels[ny * _width + nx];
+                sums[0] += Lightness(p);
+                sums[1] += GreenRed(p);
+                sums[2] += BlueYellow(p);
+                sums[3] += Opacity(p);
             }
-        var average = 0u;
-        for (var c = 0; c < 4; c++) average |= (uint)((sums[c] + count / 2) / count) << c * 8;
-        return average;
+        return Packed((sums[0] + count / 2) / count, (sums[1] + count / 2) / count, (sums[2] + count / 2) / count, (sums[3] + count / 2) / count);
     }
 
-    private static bool IsSimilar(uint a, uint b, int tolerance) =>
-        Math.Abs((int)(a & 255) - (int)(b & 255)) <= tolerance
-        && Math.Abs((int)(a >> 8 & 255) - (int)(b >> 8 & 255)) <= tolerance
-        && Math.Abs((int)(a >> 16 & 255) - (int)(b >> 16 & 255)) <= tolerance
-        && Math.Abs((int)(a >> 24) - (int)(b >> 24)) <= tolerance;
+    /// <summary>Each colour averaged with the eight around it.</summary>
+    private uint[] Smoothed()
+    {
+        var smooth = new uint[_pixels.Length];
+        Parallel.For(0, _height, y =>
+        {
+            Span<int> sums = stackalloc int[4];
+            for (var x = 0; x < _width; x++)
+            {
+                sums.Clear();
+                var count = 0;
+                for (var ny = Math.Max(0, y - 1); ny <= Math.Min(_height - 1, y + 1); ny++)
+                    for (var nx = Math.Max(0, x - 1); nx <= Math.Min(_width - 1, x + 1); nx++)
+                    {
+                        var p = _pixels[ny * _width + nx];
+                        sums[0] += Lightness(p);
+                        sums[1] += GreenRed(p);
+                        sums[2] += BlueYellow(p);
+                        sums[3] += Opacity(p);
+                        count++;
+                    }
+                smooth[y * _width + x] = Packed((sums[0] + count / 2) / count, (sums[1] + count / 2) / count,
+                    (sums[2] + count / 2) / count, (sums[3] + count / 2) / count);
+            }
+        });
+        return smooth;
+    }
+
+    // ---- Colours as the eye sees them ----
+
+    // Each pixel is packed into 32 bits: L* in steps of 0.2 (bits 0-8), a* and b* plus 128 in steps
+    // of 0.5 (bits 9-17 and 18-26), and opacity in steps of 8 (bits 27-31).
+    private static int Lightness(uint p) => (int)(p & 511);
+    private static int GreenRed(uint p) => (int)(p >> 9 & 511);
+    private static int BlueYellow(uint p) => (int)(p >> 18 & 511);
+    private static int Opacity(uint p) => (int)(p >> 27);
+    private static uint Packed(int l, int a, int b, int opacity) => (uint)(l | a << 9 | b << 18 | opacity << 27);
+
+    private static readonly float[] Linear = Enumerable.Range(0, 256).Select(v =>
+    {
+        var c = v / 255f;
+        return c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
+    }).ToArray();
+
+    /// <summary>Converts premultiplied BGRA pixels in place.</summary>
+    private static uint[] ToPerceptual(uint[] pixels)
+    {
+        Parallel.ForEach(Partitioner.Create(0, pixels.Length, 1 << 16), range =>
+        {
+            for (var i = range.Item1; i < range.Item2; i++) pixels[i] = Pack(pixels[i]);
+        });
+        return pixels;
+    }
+
+    internal static uint Pack(uint bgra)
+    {
+        var alpha = bgra >> 24;
+        if (alpha == 0) return Packed(0, 256, 256, 0); // every transparent pixel is alike
+        float Channel(int shift)
+        {
+            var c = bgra >> shift & 255;
+            return Linear[alpha == 255 ? c : Math.Min(255, (c * 255 + alpha / 2) / alpha)];
+        }
+        var (r, g, b) = (Channel(16), Channel(8), Channel(0));
+        static float F(float t) => t > 0.008856f ? MathF.Cbrt(t) : 7.787f * t + 16f / 116;
+        var fx = F((0.4124f * r + 0.3576f * g + 0.1805f * b) / 0.95047f);
+        var fy = F(0.2126f * r + 0.7152f * g + 0.0722f * b);
+        var fz = F((0.0193f * r + 0.1192f * g + 0.9505f * b) / 1.08883f);
+        static int Clamp(float v) => Math.Clamp((int)MathF.Round(v), 0, 511);
+        return Packed(Clamp((116 * fy - 16) * 5), Clamp((500 * (fx - fy) + 128) * 2), Clamp((200 * (fy - fz) + 128) * 2), (int)(alpha >> 3));
+    }
+
+    /// <summary>How different two colours may look.</summary>
+    private readonly struct Limit
+    {
+        private readonly long _colour; // 100 × ΔE², in the packed steps
+        private readonly double _opacity;
+
+        /// <param name="tolerance">In steps of grey out of 255, which are about 0.39 of a ΔE each.</param>
+        public Limit(double tolerance)
+        {
+            var e = tolerance * 100 / 255;
+            (_colour, _opacity) = ((long)Math.Round(100 * e * e), tolerance / 8);
+        }
+
+        public bool Allows(uint a, uint b)
+        {
+            int dl = Lightness(a) - Lightness(b), da = GreenRed(a) - GreenRed(b), db = BlueYellow(a) - BlueYellow(b);
+            return 4L * dl * dl + 25L * (da * da + db * db) <= _colour && Math.Abs(Opacity(a) - Opacity(b)) <= _opacity;
+        }
+    }
 
     /// <summary>Keeps only the pixels that can be reached from the start without leaving the region.</summary>
     private void KeepConnected(byte[] region, int startX, int startY)

@@ -5,6 +5,15 @@ using LiteEditor.Models;
 
 namespace LiteEditor.Controls;
 
+/// <summary>A tool with a colour, which can be picked from the canvas with Alt-click or I, or from the palette with 1 to 0.</summary>
+public interface IColorTool
+{
+    Color Color { get; set; }
+
+    /// <summary>False while the tool has no use for a colour, and Alt-click means something else.</summary>
+    bool UsesColor => true;
+}
+
 /// <summary>Something that takes over the mouse. While it is active, the selection is not shown.</summary>
 public abstract class EditorTool(CanvasDocument document)
 {
@@ -38,6 +47,9 @@ public abstract class EditorTool(CanvasDocument document)
     public virtual void PointerUp(bool cancelled) { }
 
     public abstract Cursor CursorAt(Point screen, Matrix toScreen);
+
+    /// <summary>Draws beside the pointer, such as the outline of a brush. Redrawn whenever the pointer moves.</summary>
+    public virtual void DrawPointer(DrawingContext dc, Point screen, Matrix toScreen) { }
 
     /// <summary>Called after the document has changed for any reason, including undo.</summary>
     public virtual void OnDocumentEdited() { }
