@@ -394,10 +394,16 @@ public sealed class CanvasDocument : INotifyPropertyChanged
     /// <summary>Moves the target one step towards the front (+1) or the back (-1).</summary>
     public void Reorder(int step)
     {
-        if (Target is not { } t) return;
-        var from = State.Layers.FindIndex(l => l.Id == t.Id);
-        var to = Math.Clamp(from + step, 0, State.Layers.Count - 1);
-        if (to != from) Apply(State with { Layers = State.Layers.RemoveAt(from).Insert(to, t) });
+        if (Target is { } t) MoveLayer(t.Id, State.Layers.FindIndex(l => l.Id == t.Id) + step);
+    }
+
+    /// <summary>Puts a layer at a place in the order, 0 being the back, as one step that can be undone.</summary>
+    public void MoveLayer(Guid id, int index)
+    {
+        var from = State.Layers.FindIndex(l => l.Id == id);
+        if (from < 0) return;
+        var to = Math.Clamp(index, 0, State.Layers.Count - 1);
+        if (to != from) Apply(State with { Layers = State.Layers.RemoveAt(from).Insert(to, State.Layers[from]) });
     }
 
     // ---- Editing the canvas ----

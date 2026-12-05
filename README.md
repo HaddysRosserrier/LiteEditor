@@ -66,7 +66,7 @@ The icon is `src/LiteEditor/Assets/LiteEditor.svg`. `LiteEditor.ico` next to it 
 | Crop | C, then drag the frame. Enter applies, Esc cancels. Press C again later to change it |
 | Cut out by colour | E for the magic wand, then click a colour. Drag sideways while clicking to change the tolerance and watch the selection grow or shrink. Shift-click adds, Alt-click takes away, Delete removes what is selected. "Follow gradients" (on by default) also selects colours that change gradually, so one click takes a whole sky that fades from blue to pale; sharp edges still stop it. Colours are compared as the eye sees them. Enter or Esc closes the wand |
 | Fix a selection by hand | With the wand open, D switches to the brush: paint to add to the selection, Alt-paint to take away, [ and ] change the size. Grow and Shrink move the edge of the selection by the number of pixels set above them, Invert (Ctrl+Shift+I) selects everything else. Ctrl+Z takes back strokes and steps one at a time |
-| Change which photo is on top | Ctrl+] and Ctrl+[ |
+| Change which layer is on top | Drag it up or down in the list under Layers: a blue line shows where it will go. Move the pointer off to the side before letting go to leave it where it was. Or select it and press Ctrl+] (forward) and Ctrl+[ (back) |
 | Delete what is selected | Delete |
 | Change the shortcut keys | See [Shortcut keys](#shortcut-keys) below |
 | Undo, redo | Ctrl+Z, Ctrl+Y |
@@ -135,7 +135,7 @@ Current limits: images are processed as 8-bit sRGB, so 16-bit and wide-gamut pho
 | --- | --- |
 | `src/LiteEditor/Models` | Canvases, photos, boxes, drawings and mask layers, the fill bucket, the colour palette, undo, snapping, templates. States are immutable, so undo is a list of earlier states |
 | `src/LiteEditor/Imaging` | Loading, rendering, export, saved canvases, clipboard, masks, magic wand and refining its selection, finding closed shapes and areas to fill on a mask layer |
-| `src/LiteEditor/Controls` | `EditorSurface` draws the canvas and handles the mouse; `Rulers` draws the rulers; `CropTool`, `WandTool`, `PenTool`, `BucketTool` and `BrushTool` (paint, smudge and clone) take over the mouse while they are open; `LayersPanel` lists the layers; `PaletteStrip` shows the user's own colours |
+| `src/LiteEditor/Controls` | `EditorSurface` draws the canvas and handles the mouse; `Rulers` draws the rulers; `CropTool`, `WandTool`, `PenTool`, `BucketTool` and `BrushTool` (paint, smudge and clone) take over the mouse while they are open; `LayersPanel` lists the layers and reorders them by dragging; `PaletteStrip` shows the user's own colours |
 | `src/LiteEditor` | Main window, export window, theme; `Assets` holds the icon |
 | `installer` | The Windows installer (WiX) |
-| `tests/LiteEditor.Tests` | Pixel-exact quality tests, save and reopen tests, editing, crop, wand, text box, pen, bucket, mask layer, colour picker, palette, brush and shortcut key tests |
+| `tests/LiteEditor.Tests` | Pixel-exact quality tests, save and reopen tests, editing, crop, wand, text box, pen, bucket, mask layer, layer order, colour picker, palette, brush and shortcut key tests |

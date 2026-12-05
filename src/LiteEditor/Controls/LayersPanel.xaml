@@ -18,6 +18,7 @@
         </DockPanel>
 
         <TextBlock x:Name="EmptyText" Style="{StaticResource Muted}" FontSize="12" Text="Nothing on this canvas yet." Visibility="Collapsed" />
+        <Grid>
         <ItemsControl x:Name="List" Focusable="False">
             <ItemsControl.ItemTemplate>
                 <DataTemplate DataType="{x:Type controls:LayerRow}">
@@ -56,5 +57,10 @@
                 </DataTemplate>
             </ItemsControl.ItemTemplate>
         </ItemsControl>
+        <!-- Where a dragged layer will go. -->
+        <Canvas IsHitTestVisible="False">
+            <Rectangle x:Name="DropLine" Height="2" RadiusX="1" RadiusY="1" Fill="{StaticResource AccentBrush}" Visibility="Collapsed" />
+        </Canvas>
+        </Grid>
     </StackPanel>
 </UserControl>
