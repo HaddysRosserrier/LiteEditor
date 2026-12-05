@@ -43,6 +43,7 @@ The icon is `src/LiteEditor/Assets/LiteEditor.svg`. `LiteEditor.ico` next to it 
 | Save a canvas to continue later | Ctrl+S, or Ctrl+Shift+S for a new name. Reopen it with Ctrl+O or by dropping it on the window |
 | Add photos to the current canvas | Ctrl+Shift+O, or drop them on the canvas |
 | Add text, a box or a speech box | T, B or V. Style it in the side panel |
+| Choose a kind of speech bubble | The arrow next to the speech box button adds a speech box, speech oval, thought bubble (a cloud with a trail of circles), shout (a jagged burst) or whisper (a dashed outline). Or change the shape of any box in the side panel, where "Dashed line" and "Curved tail" work with every speech shape |
 | Edit the text of a box | Double-click it, or select it and press Enter. Esc returns to the canvas |
 | Point a speech box at something | Drag the orange dot |
 | Draw | A for the pen, then draw. Shift draws a straight line. S erases whole lines instead, and A goes back to drawing. Enter, Esc, or the same key again puts the pen away, and everything drawn becomes one drawing to move, resize or rotate. Select a drawing before pressing A to add to it |
@@ -112,7 +113,7 @@ Because originals are stored unchanged, a `.lite` file also contains their camer
 
 The same goes for parts of a photo that were cropped, cut away or painted over, and for hidden layers: they are hidden, not deleted, so anyone who opens the `.lite` file can bring them back. Exported images contain only what is visible.
 
-Canvases that use cropping or the magic wand are saved as version 2 of the format, canvases with text or boxes as version 3, canvases with drawings or paint as version 4, canvases with mask layers or hidden layers as version 5, and canvases with brush, smudge or clone strokes as version 6. Copies of LiteEditor from before those features cannot open them.
+Canvases that use cropping or the magic wand are saved as version 2 of the format, canvases with text or boxes as version 3, canvases with drawings or paint as version 4, canvases with mask layers or hidden layers as version 5, canvases with brush, smudge or clone strokes as version 6, and canvases with thought or shout bubbles, dashed outlines or curved tails as version 7. Copies of LiteEditor from before those features cannot open them.
 
 Fonts are stored by name only. On a computer without the font, Windows substitutes another one.
 

@@ -202,19 +202,19 @@ public sealed class CanvasDocument : INotifyPropertyChanged
     }
 
     /// <summary>Adds a text box, box or speech box in the middle of the canvas and selects it.</summary>
-    public void AddBox(BoxShape shape)
+    /// <param name="dashed">A dashed outline, as for a whisper.</param>
+    public void AddBox(BoxShape shape, bool dashed = false)
     {
         var side = Math.Min(State.Width, State.Height);
         var nudge = 24 * (State.Layers.Count(l => l is BoxLayer) % 8);
         var center = new Point(State.Width / 2.0 + nudge, State.Height / 2.0 + nudge);
-        var box = new BoxLayer(shape switch
-        {
-            BoxShape.None => "Text",
-            BoxShape.Speech or BoxShape.SpeechOval => "Speech box",
-            _ => "Box",
-        }, center, new Size(Math.Max(40, Math.Round(State.Width * 0.35)), Math.Max(20, Math.Round(side * 0.22))))
+        var kind = new BoxLayer("", default, default) { Shape = shape, Dashed = dashed }.Kind;
+        var box = new BoxLayer(kind, center, new Size(Math.Max(40, Math.Round(State.Width * 0.35)), Math.Max(20, Math.Round(side * 0.22))))
         {
             Shape = shape,
+            Dashed = dashed,
+            // The circles of a thought need a little more room than a pointed tail.
+            Tail = shape == BoxShape.Thought ? new Vector(-0.3, 1.05) : new Vector(-0.25, 0.85),
             Text = shape == BoxShape.Box ? "" : "Text",
             FontSize = Math.Max(8, Math.Round(side / (shape == BoxShape.None ? 12.0 : 18.0))),
             Fill = shape == BoxShape.None ? Colors.Transparent : Colors.White,
@@ -475,7 +475,7 @@ public sealed class CanvasDocument : INotifyPropertyChanged
 
     public string TargetHeading => Target switch
     {
-        BoxLayer b => b.Shape == BoxShape.None ? "Text" : b.HasTail ? "Speech box" : "Box",
+        BoxLayer b => b.Kind,
         DrawingLayer { IsMask: true } => "Mask layer",
         DrawingLayer => "Drawing",
         _ => "Photo",
@@ -586,6 +586,20 @@ public sealed class CanvasDocument : INotifyPropertyChanged
     }
 
     public bool BoxHasShape => BoxShape != BoxShape.None;
+
+    public bool BoxDashed
+    {
+        get => TargetBox?.Dashed == true;
+        set => UpdateBox(b => b with { Dashed = value });
+    }
+
+    public bool BoxCurvedTail
+    {
+        get => TargetBox?.CurvedTail == true;
+        set => UpdateBox(b => b with { CurvedTail = value });
+    }
+
+    public bool BoxCanCurveTail => TargetBox?.CanCurveTail == true;
 
     // Colours change while a slider is dragged, and the colour button commits them when it is done.
     public Color BoxTextColor

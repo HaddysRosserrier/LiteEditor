@@ -41,7 +41,7 @@ public partial class LayersPanel : UserControl
         List.MouseLeftButtonUp += (_, e) =>
         {
             if (_pressed == null) return;
-            Drop();
+            DropRow();
             List.ReleaseMouseCapture();
             e.Handled = true;
         };
@@ -75,8 +75,8 @@ public partial class LayersPanel : UserControl
         {
             PhotoLayer => ("", "Photo"),
             BoxLayer { Shape: BoxShape.None } => ("", "Text"),
-            BoxLayer { HasTail: true } => ("", "Speech box"),
-            BoxLayer => ("", "Box"),
+            BoxLayer { HasTail: true } speech => ("", speech.Kind),
+            BoxLayer plain => ("", plain.Kind),
             DrawingLayer { IsMask: true } => ("", "Mask layer: only changes when selected"),
             _ => ("", "Drawing"),
         };
@@ -136,7 +136,7 @@ public partial class LayersPanel : UserControl
         ShowGap(!away && Destination(_rows.Count, IndexOf(id), gap) != null ? gap : null);
     }
 
-    internal void Drop()
+    internal void DropRow()
     {
         var (id, gap) = (_pressed, _gap);
         Cancel();

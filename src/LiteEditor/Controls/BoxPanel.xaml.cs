@@ -22,6 +22,8 @@ public partial class BoxPanel : UserControl
         new("Oval", BoxShape.Oval),
         new("Speech", BoxShape.Speech),
         new("Speech oval", BoxShape.SpeechOval),
+        new("Thought", BoxShape.Thought),
+        new("Shout", BoxShape.Shout),
     ];
 
     public BoxPanel()

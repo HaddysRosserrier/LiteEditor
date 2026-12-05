@@ -306,13 +306,62 @@ public partial class MainWindow : Window
     private void Text_Click(object sender, RoutedEventArgs e) => AddBox(BoxShape.None);
     private void Box_Click(object sender, RoutedEventArgs e) => AddBox(BoxShape.Box);
     private void Speech_Click(object sender, RoutedEventArgs e) => AddBox(BoxShape.Speech);
+
+    private void SpeechMore_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = SpeechMoreButton, Placement = PlacementMode.Bottom };
+        foreach (var (name, shape, dashed) in new[]
+        {
+            ("Speech", BoxShape.Speech, false),
+            ("Speech oval", BoxShape.SpeechOval, false),
+            ("Thought", BoxShape.Thought, false),
+            ("Shout", BoxShape.Shout, false),
+            ("Whisper", BoxShape.Speech, true),
+        })
+        {
+            var item = new MenuItem
+            {
+                Header = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    Children =
+                    {
+                        new Image { Source = BubblePreview(shape, dashed), Width = 30, Height = 22, Margin = new Thickness(0, 0, 10, 0) },
+                        new TextBlock { Text = name, VerticalAlignment = VerticalAlignment.Center },
+                    },
+                },
+            };
+            item.Click += (_, _) => AddBox(shape, dashed);
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    /// <summary>A small picture of a kind of speech bubble, drawn the way the canvas draws it.</summary>
+    private static DrawingImage BubblePreview(BoxShape shape, bool dashed)
+    {
+        var bubble = new BoxLayer("", new Point(15, 9), new Size(26, 15))
+        {
+            Shape = shape,
+            Dashed = dashed,
+            Fill = Colors.Transparent,
+            Outline = Color.FromRgb(0xED, 0xED, 0xED),
+            OutlineWidth = 1.3,
+            Tail = shape == BoxShape.Thought ? new Vector(-0.3, 1.05) : new Vector(-0.25, 0.85),
+        };
+        var drawing = new DrawingGroup();
+        using (var dc = drawing.Open()) bubble.Draw(dc);
+        var image = new DrawingImage(drawing);
+        image.Freeze();
+        return image;
+    }
     private void Surface_EditTextRequested(object? sender, EventArgs e) => BoxPanel.EditText();
 
-    internal void AddBox(BoxShape shape)
+    internal void AddBox(BoxShape shape, bool dashed = false)
     {
         if (Active is not { } document) return;
         Surface.CloseTool(apply: true);
-        document.AddBox(shape);
+        document.AddBox(shape, dashed);
         // A plain box is often used without text, so there the keyboard stays with the canvas.
         if (shape != BoxShape.Box) BoxPanel.EditText();
     }

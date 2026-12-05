@@ -21,10 +21,11 @@ public static class CanvasFile
     public const string Filter = "LiteEditor canvas|*" + Extension;
 
     // Version 2 added crops and cut-outs, version 3 boxes, version 4 drawings and paint, version 5
-    // hidden layers and mask layers, and version 6 pixels changed with the smudge and clone brush.
+    // hidden layers and mask layers, version 6 pixels changed with the smudge and clone brush, and
+    // version 7 thought and shout bubbles, dashed outlines and curved tails.
     // Each canvas is written as the lowest version that can hold it, so that older copies can open as
     // much as possible.
-    private const int CurrentVersion = 6;
+    private const int CurrentVersion = 7;
     private const string LayoutEntry = "canvas.json";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -54,7 +55,8 @@ public static class CanvasFile
     private sealed record BoxEntry(
         int Index, string Name, double CenterX, double CenterY, double Width, double Height, double Rotation, BoxShape Shape,
         string Text, string Font, double FontSize, bool Bold, bool Italic, TextAlignment Alignment, string TextColor,
-        string Fill, string Outline, double OutlineWidth, double TailX, double TailY, bool? Hidden = null);
+        string Fill, string Outline, double OutlineWidth, double TailX, double TailY, bool? Hidden = null,
+        bool? Dashed = null, bool? CurvedTail = null);
 
     /// <param name="Index">Position among all layers, counted from the back.</param>
     private sealed record DrawingEntry(
@@ -86,7 +88,8 @@ public static class CanvasFile
         var boxes = state.Layers.OfType<BoxLayer>().Select(b => new BoxEntry(
             state.Layers.IndexOf(b), b.Name, b.Center.X, b.Center.Y, b.Size.Width, b.Size.Height, b.Rotation, b.Shape,
             b.Text, b.Font, b.FontSize, b.Bold, b.Italic, b.Alignment, b.TextColor.ToString(),
-            b.Fill.ToString(), b.Outline.ToString(), b.OutlineWidth, b.Tail.X, b.Tail.Y, HiddenEntry(b))).ToArray();
+            b.Fill.ToString(), b.Outline.ToString(), b.OutlineWidth, b.Tail.X, b.Tail.Y, HiddenEntry(b),
+            b.Dashed ? true : null, b.CurvedTail ? true : null)).ToArray();
 
         string AddMask(PhotoMask m)
         {
@@ -137,7 +140,8 @@ public static class CanvasFile
             photos.Add(new PhotoEntry(l.Name, file, l.Center.X, l.Center.Y, l.Size.Width, l.Size.Height, l.Rotation, crop, mask, paints, HiddenEntry(l)));
         }
 
-        var version = patches > 0 ? 6
+        var version = state.Layers.Any(l => l is BoxLayer { Shape: BoxShape.Thought or BoxShape.Shout } or BoxLayer { Dashed: true } or BoxLayer { CurvedTail: true }) ? 7
+            : patches > 0 ? 6
             : state.Layers.Any(l => l.Hidden || l.IsPinned) ? 5
             : drawings.Length > 0 || state.Layers.Any(l => l is PhotoLayer { Paints.IsEmpty: false }) ? 4
             : boxes.Length > 0 ? 3
@@ -263,6 +267,8 @@ public static class CanvasFile
             Outline = ToColor(b.Outline),
             OutlineWidth = b.OutlineWidth,
             Tail = new Vector(b.TailX, b.TailY),
+            Dashed = b.Dashed == true,
+            CurvedTail = b.CurvedTail == true,
         };
     }
 

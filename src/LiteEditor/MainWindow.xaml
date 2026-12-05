@@ -59,6 +59,10 @@
                 <Path Width="16" Height="15" StrokeThickness="1.3" StrokeLineJoin="Round" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                       Data="M2.5,1.5 H13.5 A1.5,1.5 0 0 1 15,3 V8.5 A1.5,1.5 0 0 1 13.5,10 H8 L4.5,13.8 V10 H2.5 A1.5,1.5 0 0 1 1,8.5 V3 A1.5,1.5 0 0 1 2.5,1.5 Z" />
             </Button>
+            <Button x:Name="SpeechMoreButton" Style="{StaticResource BarButton}" Padding="3,0" Margin="-3,0,0,0" Click="SpeechMore_Click"
+                    IsEnabled="{Binding HasActive}" ToolTip="More speech bubbles: oval, thought, shout and whisper" AutomationProperties.Name="More speech bubbles">
+                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" />
+            </Button>
             <Button x:Name="PenButton" Style="{StaticResource BarButton}" Click="Pen_Click" IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.Pen}" AutomationProperties.Name="Pen">
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE70F;" />
             </Button>

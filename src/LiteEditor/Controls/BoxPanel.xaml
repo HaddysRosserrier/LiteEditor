@@ -49,6 +49,14 @@
             </StackPanel>
         </UniformGrid>
 
+        <WrapPanel Margin="0,10,0,0" Visibility="{Binding BoxHasShape, Converter={StaticResource VisibleIf}}">
+            <CheckBox Content="Dashed line" IsChecked="{Binding BoxDashed}" Click="Choice_Made" Margin="0,0,16,0"
+                      ToolTip="A dashed outline, as for a whisper" />
+            <CheckBox Content="Curved tail" IsChecked="{Binding BoxCurvedTail}" Click="Choice_Made"
+                      Visibility="{Binding BoxCanCurveTail, Converter={StaticResource VisibleIf}}"
+                      ToolTip="A tail that bends on its way to the speaker" />
+        </WrapPanel>
+
         <TextBlock Style="{StaticResource Muted}" FontSize="12" Margin="0,10,0,14"
                    Text="Double-click it on the canvas to edit the text. Drag a side to resize the box, or hold Shift on a corner to scale the text too." />
     </StackPanel>
