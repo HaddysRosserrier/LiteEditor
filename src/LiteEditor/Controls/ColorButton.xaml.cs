@@ -64,6 +64,9 @@ public partial class ColorButton : UserControl
     /// <summary>Raised when the picker closes after the colour has been changed.</summary>
     public event EventHandler? Committed;
 
+    /// <summary>Raised whenever the picker closes, changed or not.</summary>
+    public event EventHandler? PickerClosed;
+
     public bool IsOpen => Picker.IsOpen;
 
     /// <summary>
@@ -78,6 +81,8 @@ public partial class ColorButton : UserControl
 
     /// <summary>The colour button whose picker is open, if any. It has the keyboard to itself.</summary>
     public static ColorButton? Opened { get; private set; }
+
+    public void Open() => OpenButton.IsChecked = true;
 
     public void Close() => OpenButton.IsChecked = false;
 
@@ -216,6 +221,7 @@ public partial class ColorButton : UserControl
     {
         if (Opened == this) Opened = null;
         OpenButton.IsChecked = false;
+        PickerClosed?.Invoke(this, EventArgs.Empty);
         if (!_changed) return;
         _changed = false;
         Committed?.Invoke(this, EventArgs.Empty);

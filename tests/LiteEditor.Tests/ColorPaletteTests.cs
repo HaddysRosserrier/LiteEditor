@@ -72,6 +72,39 @@ public sealed class ColorPaletteTests : IDisposable
     }
 
     [Fact]
+    public void A_colour_can_be_replaced_in_its_place_and_removed_and_both_are_kept()
+    {
+        var palette = new ColorPalette(File);
+        var changes = 0;
+        palette.Changed += (_, _) => changes++;
+
+        Assert.True(palette.Replace(1, Colors.Orange));
+        Assert.Equal([Colors.Black, Colors.Orange], palette.Colors.Take(2));
+        Assert.Equal(5, palette.Colors.Count);
+
+        // Not twice in the palette, and not past the end.
+        Assert.False(palette.Replace(0, Colors.Orange));
+        Assert.False(palette.Replace(1, Colors.Orange));
+        Assert.False(palette.Replace(5, Colors.Pink));
+        Assert.Equal(1, changes);
+
+        palette.Remove(0);
+        Assert.Equal(Colors.Orange, palette.Colors[0]);
+        Assert.Equal(2, changes);
+
+        var reopened = new ColorPalette(File);
+        Assert.Equal(palette.Colors, reopened.Colors);
+    }
+
+    [Fact]
+    public void Removing_every_colour_is_kept_too()
+    {
+        var palette = new ColorPalette(File);
+        while (palette.Colors.Count > 0) palette.Remove(0);
+        Assert.Empty(new ColorPalette(File).Colors);
+    }
+
+    [Fact]
     public void Without_a_file_nothing_is_written()
     {
         var palette = new ColorPalette(null);

@@ -9,7 +9,7 @@
 
         <TextBlock Style="{StaticResource FieldLabel}" Text="Colour" Margin="0,14,0,3" />
         <controls:ColorButton x:Name="ColorBox" Committed="Color_Committed" AutomationProperties.Name="Fill colour" />
-        <controls:PaletteStrip Color="{Binding Color, ElementName=ColorBox}" Margin="0,8,0,0" Picked="Palette_Picked" />
+        <controls:PaletteStrip Color="{Binding Color, ElementName=ColorBox}" Picker="{x:Reference ColorBox}" Margin="0,8,0,0" Picked="Palette_Picked" />
         <DockPanel Margin="0,14,0,0">
             <TextBlock x:Name="ToleranceText" DockPanel.Dock="Right" />
             <TextBlock Text="Tolerance in photos" />

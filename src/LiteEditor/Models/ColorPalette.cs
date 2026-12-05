@@ -56,6 +56,18 @@ public sealed class ColorPalette
         return true;
     }
 
+    /// <summary>
+    /// Changes the colour at a place in the palette, keeping its place and number key. Returns false
+    /// if nothing changed: the colour is already there, or somewhere else in the palette.
+    /// </summary>
+    public bool Replace(int index, Color color)
+    {
+        if (index < 0 || index >= _colors.Count || _colors.Contains(color)) return false;
+        _colors[index] = color;
+        Save();
+        return true;
+    }
+
     public void Remove(int index)
     {
         if (index < 0 || index >= _colors.Count) return;
