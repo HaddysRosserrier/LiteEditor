@@ -283,4 +283,65 @@ public class BrushTests
         Stroke(tool, new Point(150, 50));
         Assert.Null(document.State.Layers.OfType<DrawingLayer>().FirstOrDefault()); // a click on one colour changes nothing
     }
+
+    [Fact]
+    public void Spray_scatters_specks_of_pure_colour_within_the_brush()
+    {
+        var document = RedAndBlue();
+        var tool = new BrushTool(document, BrushMode.Spray) { Color = Colors.Lime, Size = 40, Fade = 0, Strength = 0.5 };
+        try
+        {
+            Assert.True(tool.UsesColor);
+            Stroke(tool, new Point(50, 50));
+            var mask = Mask(document);
+            Assert.IsType<ImagePatch>(Assert.Single(mask.Fills));
+
+            // Specks, not a solid dab: some of the brush is painted and some is not, and only in lime.
+            var alone = Pixels(CanvasRenderer.Render(document.State with { Layers = [mask], Background = Colors.Transparent }, 1));
+            int painted = 0, inside = 0;
+            for (var y = 0; y < 100; y++)
+                for (var x = 0; x < 200; x++)
+                {
+                    var p = alone[y * 200 + x];
+                    var distance = Math.Sqrt((x + 0.5 - 50) * (x + 0.5 - 50) + (y + 0.5 - 50) * (y + 0.5 - 50));
+                    if (distance > 22) Assert.Equal(0u, p); // never past the edge (a speck is under a pixel wide)
+                    if (distance >= 20) continue;
+                    inside++;
+                    if (p >> 24 == 0) continue;
+                    painted++;
+                    Assert.Equal(0, Channel(p, 16));
+                    Assert.Equal(0, Channel(p, 0));
+                }
+            Assert.InRange(painted, 1, inside * 0.6);
+
+            // Sweeping it along sprays more.
+            Stroke(tool, new(30, 30), new(70, 30), new(110, 30), new(150, 30), new(190, 30));
+            Assert.Equal(2, Mask(document).Fills.Count);
+        }
+        finally
+        {
+            (tool.Color, tool.Fade, tool.Strength) = (Colors.Black, 0.5, 0.6);
+        }
+    }
+
+    [Fact]
+    public void More_density_sprays_more_specks()
+    {
+        int Specks(double density)
+        {
+            var document = RedAndBlue();
+            var tool = new BrushTool(document, BrushMode.Spray) { Color = Colors.Lime, Size = 60, Fade = 0.5, Strength = density };
+            try
+            {
+                Stroke(tool, new Point(100, 50));
+                var alone = document.State with { Layers = [Mask(document)], Background = Colors.Transparent };
+                return Pixels(CanvasRenderer.Render(alone, 1)).Count(p => p >> 24 != 0);
+            }
+            finally
+            {
+                (tool.Color, tool.Fade, tool.Strength) = (Colors.Black, 0.5, 0.6);
+            }
+        }
+        Assert.True(Specks(1) > 2 * Specks(0.05));
+    }
 }

@@ -2,16 +2,18 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using LiteEditor.Imaging;
 using LiteEditor.Models;
 
 namespace LiteEditor.Controls;
 
-public enum BrushMode { Paint, Smudge, Clone }
+public enum BrushMode { Paint, Smudge, Clone, Spray }
 
 /// <summary>
 /// A round brush with an edge that fades as much as asked. It paints a colour, smudges colours along
-/// the stroke, or paints copies of another spot. It works on what can be seen, and puts the result on
+/// the stroke, paints copies of another spot, or sprays specks of colour like a spray can, which
+/// keeps spraying while it is held still. It works on what can be seen, and puts the result on
 /// the selected mask layer (a new one if none is selected) as one patch per stroke, so the photos
 /// underneath never change. Each stroke is one undo step.
 /// </summary>
@@ -44,6 +46,10 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     private Point? _source;
     private Vector? _offset;
 
+    // A spray can keeps spraying where it is held.
+    private DispatcherTimer? _sprayTimer;
+    private readonly Random _random = new();
+
     public BrushMode Mode
     {
         get => _mode;
@@ -66,7 +72,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         }
     }
 
-    /// <summary>For smudging, 0 to 1: how far colours are carried along.</summary>
+    /// <summary>For smudging, 0 to 1: how far colours are carried along. For spraying: how thickly.</summary>
     public double Strength
     {
         get => _strength;
@@ -102,7 +108,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         }
     }
 
-    public bool UsesColor => Mode == BrushMode.Paint;
+    public bool UsesColor => Mode is BrushMode.Paint or BrushMode.Spray;
 
     public bool HasSource => _source != null;
 
@@ -152,6 +158,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         _stroking = true;
         _lastDab = canvas.CanvasToPixels.Transform(p);
         if (Mode == BrushMode.Paint) PaintAlong(canvas, _lastDab, _lastDab);
+        else if (Mode == BrushMode.Spray) StartSpraying(canvas);
         else Dab(canvas, _lastDab);
         Show(canvas);
         RaiseChanged();
@@ -166,6 +173,18 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         {
             if ((p - _lastDab).Length < 0.5) return;
             PaintAlong(canvas, _lastDab, p);
+            _lastDab = p;
+            Show(canvas);
+            RaiseChanged();
+            return;
+        }
+        if (Mode == BrushMode.Spray)
+        {
+            // Moving quickly leaves a thin trail of specks, as a real spray can does.
+            var r = Radius(canvas);
+            var gap = p - _lastDab;
+            var passes = (int)(gap.Length / r);
+            for (var k = 1; k <= passes; k++) Spray(canvas, _lastDab + gap * k / passes, 0.3);
             _lastDab = p;
             Show(canvas);
             RaiseChanged();
@@ -189,11 +208,12 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     {
         if (!_stroking || _work is not { } canvas) return;
         _stroking = false;
+        _sprayTimer?.Stop();
         var dirty = _dirty;
         _dirty = Int32Rect.Empty;
         if (dirty.IsEmpty) return;
 
-        var patch = cancelled ? null : MakePatch(canvas, dirty, Mode == BrushMode.Paint ? Color : null);
+        var patch = cancelled ? null : MakePatch(canvas, dirty, UsesColor ? Color : null);
         for (var y = dirty.Y; y < dirty.Y + dirty.Height; y++)
         {
             var row = y * canvas.Width + dirty.X;
@@ -382,6 +402,64 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         _shown = Union(_shown, area);
     }
 
+    private void StartSpraying(Work canvas)
+    {
+        Spray(canvas, _lastDab, 1);
+        _sprayTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(30), DispatcherPriority.Input, (_, _) =>
+        {
+            if (!_stroking || _work is not { } work || Mode != BrushMode.Spray)
+            {
+                _sprayTimer?.Stop();
+                return;
+            }
+            Spray(work, _lastDab, 1);
+            Show(work);
+            RaiseChanged();
+        }, Dispatcher.CurrentDispatcher);
+        _sprayTimer.Start();
+    }
+
+    /// <summary>
+    /// One puff of the spray can: little round specks, scattered at random within the brush and more
+    /// of them towards the middle the more it fades. Specks only add colour, up to full strength.
+    /// </summary>
+    /// <param name="amount">The part of a full puff: less as the can is swept along.</param>
+    private void Spray(Work canvas, Point center, double amount)
+    {
+        var r = Radius(canvas);
+        var speck = Math.Max(0.6, r * 0.035);
+        var count = (int)Math.Ceiling(amount * (6 + 90 * Strength) * Math.Min(1, r / 6));
+        Span<float> paint = [Color.B, Color.G, Color.R, 255];
+        Span<float> d = stackalloc float[4];
+        var opacity = Color.A / 255f;
+        for (var n = 0; n < count; n++)
+        {
+            var angle = _random.NextDouble() * 2 * Math.PI;
+            var distance = r * Math.Pow(_random.NextDouble(), 0.5 + Fade);
+            var at = center + new Vector(Math.Cos(angle), Math.Sin(angle)) * distance;
+            int left = Math.Max(0, (int)Math.Floor(at.X - speck)), right = Math.Min(canvas.Width - 1, (int)Math.Ceiling(at.X + speck));
+            int top = Math.Max(0, (int)Math.Floor(at.Y - speck)), bottom = Math.Min(canvas.Height - 1, (int)Math.Ceiling(at.Y + speck));
+            if (left > right || top > bottom) continue;
+            for (var y = top; y <= bottom; y++)
+                for (var x = left; x <= right; x++)
+                {
+                    var away = (new Point(x + 0.5, y + 0.5) - at).Length / speck;
+                    if (away >= 1) continue;
+                    var i = y * canvas.Width + x;
+                    var cover = (byte)Math.Round(Weight(away, 0.5, speck) * 255);
+                    if (cover <= canvas.Cover[i]) continue;
+                    canvas.Cover[i] = cover;
+                    Unpack(canvas.Before[i], d);
+                    var a = cover / 255f * opacity;
+                    for (var ch = 0; ch < 4; ch++) d[ch] += (paint[ch] - d[ch]) * a;
+                    canvas.Pixels[i] = Pack(d);
+                }
+            var area = new Int32Rect(left, top, right - left + 1, bottom - top + 1);
+            _dirty = Union(_dirty, area);
+            _shown = Union(_shown, area);
+        }
+    }
+
     private void Show(Work canvas)
     {
         if (_shown.IsEmpty) return;
@@ -463,6 +541,13 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         if (b.IsEmpty) return a;
         int left = Math.Min(a.X, b.X), top = Math.Min(a.Y, b.Y);
         return new Int32Rect(left, top, Math.Max(a.X + a.Width, b.X + b.Width) - left, Math.Max(a.Y + a.Height, b.Y + b.Height) - top);
+    }
+
+    public override void Close(bool apply)
+    {
+        // Never left spraying on its own.
+        if (_stroking) PointerUp(cancelled: !apply);
+        _sprayTimer?.Stop();
     }
 
     public override void Draw(DrawingContext dc, Matrix toScreen)

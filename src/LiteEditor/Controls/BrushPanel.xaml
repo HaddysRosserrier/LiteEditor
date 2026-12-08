@@ -14,10 +14,11 @@
     </UserControl.Resources>
     <StackPanel Margin="16">
         <TextBlock Style="{StaticResource Heading}" Text="Brush" />
-        <UniformGrid Columns="3" Margin="0,0,-6,0">
+        <UniformGrid Columns="4" Margin="0,0,-6,0">
             <RadioButton x:Name="PaintButton" Style="{StaticResource Mode}" Content="Paint" Click="Mode_Click" ToolTip="{x:Static app:Tips.BrushPaint}" />
             <RadioButton x:Name="SmudgeButton" Style="{StaticResource Mode}" Content="Smudge" Click="Mode_Click" ToolTip="{x:Static app:Tips.BrushSmudge}" />
             <RadioButton x:Name="CloneButton" Style="{StaticResource Mode}" Content="Clone" Click="Mode_Click" ToolTip="{x:Static app:Tips.BrushClone}" />
+            <RadioButton x:Name="SprayButton" Style="{StaticResource Mode}" Content="Spray" Click="Mode_Click" ToolTip="{x:Static app:Tips.BrushSpray}" />
         </UniformGrid>
 
         <StackPanel x:Name="ColorPanel">
@@ -44,7 +45,7 @@
         <StackPanel x:Name="StrengthPanel">
             <DockPanel Margin="0,14,0,0">
                 <TextBlock x:Name="StrengthText" DockPanel.Dock="Right" />
-                <TextBlock Text="Strength" />
+                <TextBlock x:Name="StrengthLabel" Text="Strength" />
             </DockPanel>
             <Slider x:Name="StrengthSlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10" IsMoveToPointEnabled="True"
                     IsSnapToTickEnabled="True" TickFrequency="1" Margin="0,5,0,0" ValueChanged="Strength_Changed"

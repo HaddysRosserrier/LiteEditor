@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Threading;
 using LiteEditor.Models;
 
 namespace LiteEditor.Controls;
@@ -64,9 +65,14 @@ public partial class LayersPanel : UserControl
 
         // The document changes on every step of a drag, but the list hardly ever does.
         if (rows.SequenceEqual(_rows)) return;
+        var selectionChanged = rows.FirstOrDefault(r => r.Selected)?.Id != _rows.FirstOrDefault(r => r.Selected)?.Id;
         _rows = rows;
         List.ItemsSource = rows;
         EmptyText.Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        // A layer selected on the canvas may be out of sight in a long list. Once the rows are laid out.
+        if (selectionChanged && rows.FindIndex(r => r.Selected) is var index and >= 0)
+            Dispatcher.BeginInvoke(() => RowAt(index)?.BringIntoView(), DispatcherPriority.Loaded);
     }
 
     private static LayerRow ToRow(Layer layer, Guid? selected)
@@ -198,15 +204,12 @@ public partial class LayersPanel : UserControl
         DropLine.Width = List.ActualWidth;
     }
 
-    /// <summary>Scrolls the side panel when dragging near its top or bottom, to reach rows out of sight.</summary>
+    /// <summary>Scrolls the list when dragging near its top or bottom, to reach rows out of sight.</summary>
     private void ScrollNear(MouseEventArgs e)
     {
-        DependencyObject? parent = this;
-        while (parent != null && parent is not ScrollViewer) parent = VisualTreeHelper.GetParent(parent);
-        if (parent is not ScrollViewer scroller) return;
-        var y = e.GetPosition(scroller).Y;
-        if (y < 24) scroller.LineUp();
-        else if (y > scroller.ActualHeight - 24) scroller.LineDown();
+        var y = e.GetPosition(ListScroller).Y;
+        if (y < 24) ListScroller.LineUp();
+        else if (y > ListScroller.ActualHeight - 24) ListScroller.LineDown();
     }
 
     private void Eye_Click(object sender, RoutedEventArgs e)
@@ -216,4 +219,10 @@ public partial class LayersPanel : UserControl
     }
 
     private void AddMask_Click(object sender, RoutedEventArgs e) => AddMaskRequested?.Invoke(this, EventArgs.Empty);
+
+    private void MergeDown_Click(object sender, RoutedEventArgs e)
+    {
+        _document?.MergeDown();
+        Done?.Invoke(this, EventArgs.Empty);
+    }
 }

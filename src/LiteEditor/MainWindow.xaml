@@ -52,6 +52,10 @@
             <Button Style="{StaticResource BarButton}" Click="Text_Click" IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.Text}" AutomationProperties.Name="Add a text box">
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE8D2;" />
             </Button>
+            <Button x:Name="WordArtButton" Style="{StaticResource BarButton}" Padding="3,0" Margin="-3,0,0,0" Click="WordArt_Click"
+                    IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.WordArt}" AutomationProperties.Name="Add word art">
+                <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="9" />
+            </Button>
             <Button Style="{StaticResource BarButton}" Click="Box_Click" IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.Box}" AutomationProperties.Name="Add a box">
                 <Rectangle Width="15" Height="12" RadiusX="1" RadiusY="1" StrokeThickness="1.3" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
             </Button>
@@ -84,6 +88,14 @@
                 <Path Width="16" Height="16" StrokeThickness="1.3" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
                       Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
                       Data="M6,1.5 H10 V6.5 H6 Z M2.5,6.5 H13.5 V10 H2.5 Z M3.5,10 V12 H12.5 V10 M1.5,14.5 H14.5" />
+            </Button>
+            <Button x:Name="SprayButton" Style="{StaticResource BarButton}" Click="Spray_Click" IsEnabled="{Binding HasActive}" ToolTip="{x:Static app:Tips.Spray}" AutomationProperties.Name="Spray">
+                <Canvas Width="16" Height="16">
+                    <Path StrokeThickness="1.3" StrokeLineJoin="Round" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M2.5,7 H8.5 V15 H2.5 Z M4,7 V4.5 H7 V7 M4.5,4.5 V2.5 H6.5 V4.5" />
+                    <Path Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          Data="M9.7,2.5 A0.8,0.8 0 1 0 11.3,2.5 A0.8,0.8 0 1 0 9.7,2.5 Z M12.2,1.5 A0.8,0.8 0 1 0 13.8,1.5 A0.8,0.8 0 1 0 12.2,1.5 Z M11.2,4.5 A0.8,0.8 0 1 0 12.8,4.5 A0.8,0.8 0 1 0 11.2,4.5 Z M13.7,4 A0.8,0.8 0 1 0 15.3,4 A0.8,0.8 0 1 0 13.7,4 Z M12.7,6.8 A0.8,0.8 0 1 0 14.3,6.8 A0.8,0.8 0 1 0 12.7,6.8 Z" />
+                </Canvas>
             </Button>
             <Button Style="{StaticResource BarButton}" Click="Save_Click" IsEnabled="{Binding HasActive}" ToolTip="Save this canvas so you can continue later (Ctrl+S, or Ctrl+Shift+S for a new name)">
                 <StackPanel Orientation="Horizontal">
@@ -118,6 +130,25 @@
             </Button>
             <Button Style="{StaticResource BarButton}" Click="RotateRight_Click" IsEnabled="{Binding Active.HasMovableTarget, FallbackValue=False}" ToolTip="{x:Static app:Tips.RotateRight}">
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE7AD;" />
+            </Button>
+            <Button Style="{StaticResource BarButton}" Click="MirrorH_Click" IsEnabled="{Binding Active.HasMovableTarget, FallbackValue=False}"
+                    ToolTip="{x:Static app:Tips.MirrorH}" AutomationProperties.Name="Mirror left to right">
+                <!-- Two triangles facing each other across a dashed line. -->
+                <Canvas Width="16" Height="16">
+                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.2" StrokeLineJoin="Round"
+                          Data="M6,3 L1.5,13 H6 Z M10,3 L14.5,13 H10 Z" />
+                    <Line X1="8" Y1="1" X2="8" Y2="15" StrokeThickness="1" StrokeDashArray="1.5 1.5"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                </Canvas>
+            </Button>
+            <Button Style="{StaticResource BarButton}" Click="MirrorV_Click" IsEnabled="{Binding Active.HasMovableTarget, FallbackValue=False}"
+                    ToolTip="{x:Static app:Tips.MirrorV}" AutomationProperties.Name="Mirror top to bottom">
+                <Canvas Width="16" Height="16">
+                    <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.2" StrokeLineJoin="Round"
+                          Data="M3,6 L13,1.5 V6 Z M3,10 L13,14.5 V10 Z" />
+                    <Line X1="1" Y1="8" X2="15" Y2="8" StrokeThickness="1" StrokeDashArray="1.5 1.5"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" />
+                </Canvas>
             </Button>
             <Button x:Name="CropButton" Style="{StaticResource BarButton}" Click="Crop_Click" IsEnabled="{Binding Active.HasTargetPhoto, FallbackValue=False}" ToolTip="{x:Static app:Tips.Crop}" AutomationProperties.Name="Crop photo">
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE7A8;" />
@@ -199,6 +230,11 @@
         <!-- Side panel -->
         <Border Grid.Row="2" Grid.Column="1" Width="248" BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,0,0"
                 Visibility="{Binding HasActive, Converter={StaticResource VisibleIf}}">
+            <!-- The layers are docked at the bottom, apart from the settings above them, so that they stay
+                 where they are while the settings change with what is selected. -->
+            <DockPanel x:Name="SidePanel" SizeChanged="SidePanel_SizeChanged">
+            <controls:LayersPanel x:Name="LayersPanel" DockPanel.Dock="Bottom" DataContext="{Binding Active}"
+                                  AddMaskRequested="LayersPanel_AddMaskRequested" Done="PanelChoice_Done" />
             <ScrollViewer VerticalScrollBarVisibility="Auto" Focusable="False">
                 <StackPanel>
                 <Grid>
@@ -292,10 +328,9 @@
                     </StackPanel>
                 </StackPanel>
                 </Grid>
-                <controls:LayersPanel x:Name="LayersPanel" DataContext="{Binding Active}"
-                                      AddMaskRequested="LayersPanel_AddMaskRequested" Done="PanelChoice_Done" />
                 </StackPanel>
             </ScrollViewer>
+            </DockPanel>
         </Border>
 
         <!-- Status bar -->

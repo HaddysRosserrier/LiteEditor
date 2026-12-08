@@ -203,7 +203,8 @@ public sealed class CanvasDocument : INotifyPropertyChanged
 
     /// <summary>Adds a text box, box or speech box in the middle of the canvas and selects it.</summary>
     /// <param name="dashed">A dashed outline, as for a whisper.</param>
-    public void AddBox(BoxShape shape, bool dashed = false)
+    /// <param name="style">Changes to make to it before it is added, such as a word art style.</param>
+    public void AddBox(BoxShape shape, bool dashed = false, Func<BoxLayer, BoxLayer>? style = null)
     {
         var side = Math.Min(State.Width, State.Height);
         var nudge = 24 * (State.Layers.Count(l => l is BoxLayer) % 8);
@@ -220,6 +221,7 @@ public sealed class CanvasDocument : INotifyPropertyChanged
             Fill = shape == BoxShape.None ? Colors.Transparent : Colors.White,
             OutlineWidth = Math.Max(1, Math.Round(side / 270.0)),
         };
+        if (style != null) box = style(box);
         box = (BoxLayer)AlignToPixels(box.FitToText() with { Center = center });
         _selectedId = box.Id;
         Apply(State with { Layers = State.Layers.Add(box) });
@@ -316,6 +318,57 @@ public sealed class CanvasDocument : INotifyPropertyChanged
     /// Turns the target by 90°. When it is the only photo and fills the canvas, the canvas turns
     /// with it, so rotating an opened photo does not crop it.
     /// </summary>
+    /// <summary>
+    /// Mirrors the target left to right, or top to bottom. A photo that fills the canvas takes
+    /// everything on it along, so that what was drawn over it stays in place.
+    /// </summary>
+    public void Mirror(bool vertically)
+    {
+        if (Target is not { IsPinned: false } t) return;
+        if (!FillsCanvas(t))
+        {
+            Apply(WithLayer(t.Mirror(vertically)));
+            return;
+        }
+
+        var (w, h) = (State.Width, State.Height);
+        Point Flip(Point p) => vertically ? new Point(p.X, h - p.Y) : new Point(w - p.X, p.Y);
+        Apply(State with
+        {
+            Layers = State.Layers.ConvertAll(l => l.Mirror(vertically) with { Center = Flip(l.Center) }),
+            Guides = State.Guides.ConvertAll(g => g.Vertical == vertically ? g : g with { Position = (g.Vertical ? w : h) - g.Position }),
+        });
+    }
+
+    /// <summary>The layer under the target, if the two can be merged: both are shown.</summary>
+    private Layer? MergeableBelow()
+    {
+        if (Target is not { Hidden: false } t) return null;
+        var index = State.Layers.FindIndex(l => l.Id == t.Id);
+        return index > 0 && State.Layers[index - 1] is { Hidden: false } below ? below : null;
+    }
+
+    public bool CanMergeDown => MergeableBelow() != null;
+
+    /// <summary>
+    /// Flattens the target into the layer under it, as one photo with the name of the one below.
+    /// Lines, smudges and the like then move with what they were drawn on, but text, boxes and
+    /// lines can no longer be changed on their own.
+    /// </summary>
+    public void MergeDown()
+    {
+        if (MergeableBelow() is not { } below || Target is not { } t) return;
+        if (CanvasRenderer.Merge(below.Name, [below, t]) is not { } merged)
+        {
+            // Two empty mask layers: nothing to keep but one of them.
+            Apply(State with { Layers = State.Layers.RemoveAll(l => l.Id == t.Id) });
+            return;
+        }
+        var index = State.Layers.FindIndex(l => l.Id == below.Id);
+        _selectedId = merged.Id;
+        Apply(State with { Layers = State.Layers.RemoveAll(l => l.Id == t.Id).SetItem(index, merged) });
+    }
+
     public void RotateQuarter(bool clockwise)
     {
         if (Target is not { IsPinned: false } t) return;
@@ -600,6 +653,70 @@ public sealed class CanvasDocument : INotifyPropertyChanged
     }
 
     public bool BoxCanCurveTail => TargetBox?.CanCurveTail == true;
+
+    // Colours change while a slider is dragged, and the colour button commits them when it is done.
+    public Color BoxTextOutline
+    {
+        get => TargetBox?.TextOutline ?? Colors.Black;
+        set => UpdateBox(b => b with { TextOutline = value }, commit: false);
+    }
+
+    public double BoxTextOutlineWidth
+    {
+        get => Round(TargetBox?.TextOutlineWidth);
+        set
+        {
+            if (IsEdit(value, BoxTextOutlineWidth))
+                UpdateBox(b => b with { TextOutlineWidth = Math.Clamp(value, 0, BoxLayer.MaxOutlineWidth) });
+        }
+    }
+
+    public Color BoxShadowColor
+    {
+        get => TargetBox?.ShadowColor ?? Colors.Black;
+        set => UpdateBox(b => b with { ShadowColor = value }, commit: false);
+    }
+
+    public double BoxShadowDistance
+    {
+        get => Round(TargetBox?.ShadowDistance);
+        set
+        {
+            if (IsEdit(value, BoxShadowDistance))
+                UpdateBox(b => b with { ShadowDistance = Math.Clamp(value, 0, BoxLayer.MaxOutlineWidth) });
+        }
+    }
+
+    public TextWarp BoxWarp
+    {
+        get => TargetBox?.Warp ?? TextWarp.None;
+        set => UpdateBox(b => b with { Warp = value });
+    }
+
+    public bool BoxIsWarped => BoxWarp != TextWarp.None;
+
+    /// <summary>How much the letters bend, in percent from -100 to 100.</summary>
+    public double BoxWarpAmount
+    {
+        get => Math.Round((TargetBox?.WarpAmount ?? 0.5) * 100);
+        set
+        {
+            if (IsEdit(value, BoxWarpAmount))
+                UpdateBox(b => b with { WarpAmount = Math.Clamp(value, -100, 100) / 100 });
+        }
+    }
+
+    public bool BoxTextGradient
+    {
+        get => TargetBox?.TextGradient == true;
+        set => UpdateBox(b => b with { TextGradient = value });
+    }
+
+    public Color BoxTextColor2
+    {
+        get => TargetBox?.TextColor2 ?? Colors.Orange;
+        set => UpdateBox(b => b with { TextColor2 = value }, commit: false);
+    }
 
     // Colours change while a slider is dragged, and the colour button commits them when it is done.
     public Color BoxTextColor

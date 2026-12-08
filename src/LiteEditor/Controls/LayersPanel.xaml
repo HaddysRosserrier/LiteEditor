@@ -3,9 +3,10 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:controls="clr-namespace:LiteEditor.Controls"
              xmlns:app="clr-namespace:LiteEditor">
-    <StackPanel Margin="16,0,16,16">
-        <Rectangle Height="1" Fill="{StaticResource LineBrush}" Margin="0,0,0,16" />
-        <DockPanel Margin="0,0,0,6">
+    <!-- Docked under the other settings: the heading stays put, and the list scrolls on its own. -->
+    <DockPanel>
+        <Rectangle DockPanel.Dock="Top" Height="1" Fill="{StaticResource LineBrush}" />
+        <DockPanel DockPanel.Dock="Top" Margin="16,14,16,6">
             <Button DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Padding="7,3" Margin="0,-4,-6,0" Focusable="False"
                     Click="AddMask_Click" AutomationProperties.Name="Add a mask layer"
                     ToolTip="{x:Static app:Tips.AddMask}">
@@ -14,10 +15,20 @@
                     <TextBlock Text="Mask" />
                 </StackPanel>
             </Button>
+            <Button x:Name="MergeButton" DockPanel.Dock="Right" Style="{StaticResource ToolButton}" Padding="7,3" Margin="0,-4,2,0" Focusable="False"
+                    Click="MergeDown_Click" IsEnabled="{Binding CanMergeDown, FallbackValue=False}" AutomationProperties.Name="Merge down"
+                    ToolTip="{x:Static app:Tips.MergeDown}" ToolTipService.ShowOnDisabled="True">
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Icon}" Text="&#xE70D;" FontSize="10" Margin="0,0,6,0" />
+                    <TextBlock Text="Merge" />
+                </StackPanel>
+            </Button>
             <TextBlock Style="{StaticResource Heading}" Text="Layers" Margin="0" />
         </DockPanel>
 
-        <TextBlock x:Name="EmptyText" Style="{StaticResource Muted}" FontSize="12" Text="Nothing on this canvas yet." Visibility="Collapsed" />
+        <TextBlock x:Name="EmptyText" DockPanel.Dock="Top" Style="{StaticResource Muted}" FontSize="12" Margin="16,0,16,12"
+                   Text="Nothing on this canvas yet." Visibility="Collapsed" />
+        <ScrollViewer x:Name="ListScroller" VerticalScrollBarVisibility="Auto" Focusable="False" Padding="16,0,16,12">
         <Grid>
         <ItemsControl x:Name="List" Focusable="False">
             <ItemsControl.ItemTemplate>
@@ -62,5 +73,6 @@
             <Rectangle x:Name="DropLine" Height="2" RadiusX="1" RadiusY="1" Fill="{StaticResource AccentBrush}" Visibility="Collapsed" />
         </Canvas>
         </Grid>
-    </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
 </UserControl>

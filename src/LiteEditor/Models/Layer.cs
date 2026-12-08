@@ -21,6 +21,28 @@ public abstract record Layer(string Name, Point Center, Size Size, double Rotati
     /// <summary>Switched off: not shown, not exported and not picked by clicking, but kept.</summary>
     public bool Hidden { get; init; }
 
+    /// <summary>Shown mirrored left to right in its own frame, before it is rotated.</summary>
+    public bool MirroredX { get; init; }
+
+    /// <summary>Shown mirrored top to bottom in its own frame, before it is rotated.</summary>
+    public bool MirroredY { get; init; }
+
+    public bool IsMirrored => MirroredX || MirroredY;
+
+    /// <summary>
+    /// Mirrors the layer in place, left to right or top to bottom as it is seen on the canvas. A
+    /// rotated layer then leans the other way.
+    /// </summary>
+    public virtual Layer Mirror(bool vertically) => vertically
+        ? this with { MirroredY = !MirroredY, Rotation = NormalizeAngle(-Rotation) }
+        : this with { MirroredX = !MirroredX, Rotation = NormalizeAngle(-Rotation) };
+
+    /// <summary>Adds the mirroring to a transform in the layer's own frame, before it is rotated.</summary>
+    protected void ApplyMirror(ref Matrix m)
+    {
+        if (IsMirrored) m.Scale(MirroredX ? -1 : 1, MirroredY ? -1 : 1);
+    }
+
     /// <summary>Stays put over the whole canvas, so it has no frame to move, resize or turn it by.</summary>
     public virtual bool IsPinned => false;
 

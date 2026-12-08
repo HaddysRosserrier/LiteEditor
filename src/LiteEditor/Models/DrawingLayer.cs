@@ -236,6 +236,7 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
             var m = Matrix.Identity;
             m.Translate(-Origin.X, -Origin.Y);
             m.Scale(Scale, Scale);
+            ApplyMirror(ref m);
             m.Rotate(Rotation);
             m.Translate(Center.X, Center.Y);
             return m;

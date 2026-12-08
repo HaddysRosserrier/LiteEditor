@@ -297,6 +297,36 @@ public partial class MainWindow : Window
     private void Redo_Click(object sender, RoutedEventArgs e) => Active?.Redo();
     private void RotateLeft_Click(object sender, RoutedEventArgs e) => Active?.RotateQuarter(clockwise: false);
     private void RotateRight_Click(object sender, RoutedEventArgs e) => Active?.RotateQuarter(clockwise: true);
+    private void MirrorH_Click(object sender, RoutedEventArgs e) => Active?.Mirror(vertically: false);
+    private void MirrorV_Click(object sender, RoutedEventArgs e) => Active?.Mirror(vertically: true);
+
+    private void WordArt_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu { PlacementTarget = WordArtButton, Placement = PlacementMode.Bottom };
+        var plain = new MenuItem { Header = new TextBlock { Text = "Plain text" } };
+        plain.Click += (_, _) => AddBox(BoxShape.None);
+        menu.Items.Add(plain);
+        menu.Items.Add(new Separator());
+        foreach (var style in WordArt.Styles)
+        {
+            var item = new MenuItem { Header = new Image { Source = WordArtPreview(style), Height = 30, Stretch = Stretch.Uniform } };
+            AutomationProperties.SetName(item, $"{style.Name} word art");
+            item.Click += (_, _) => AddBox(BoxShape.None, style: style.Apply);
+            menu.Items.Add(item);
+        }
+        menu.IsOpen = true;
+    }
+
+    /// <summary>The name of a word art style, written in that style, the way the canvas draws it.</summary>
+    private static DrawingImage WordArtPreview(WordArt.Style style)
+    {
+        var text = style.Apply(new BoxLayer("", new Point(), new Size(200, 40)) { Text = style.Name, FontSize = 26, Shape = BoxShape.None }).FitToText();
+        var drawing = new DrawingGroup();
+        using (var dc = drawing.Open()) text.Draw(dc);
+        var image = new DrawingImage(drawing);
+        image.Freeze();
+        return image;
+    }
     private void Forward_Click(object sender, RoutedEventArgs e) => Active?.Reorder(1);
     private void Backward_Click(object sender, RoutedEventArgs e) => Active?.Reorder(-1);
     private void Delete_Click(object sender, RoutedEventArgs e) => Active?.DeleteTarget();
@@ -316,6 +346,7 @@ public partial class MainWindow : Window
             ("Speech oval", BoxShape.SpeechOval, false),
             ("Thought", BoxShape.Thought, false),
             ("Shout", BoxShape.Shout, false),
+            ("Shout box", BoxShape.ShoutBox, false),
             ("Whisper", BoxShape.Speech, true),
         })
         {
@@ -357,11 +388,11 @@ public partial class MainWindow : Window
     }
     private void Surface_EditTextRequested(object? sender, EventArgs e) => BoxPanel.EditText();
 
-    internal void AddBox(BoxShape shape, bool dashed = false)
+    internal void AddBox(BoxShape shape, bool dashed = false, Func<BoxLayer, BoxLayer>? style = null)
     {
         if (Active is not { } document) return;
         Surface.CloseTool(apply: true);
-        document.AddBox(shape, dashed);
+        document.AddBox(shape, dashed, style);
         // A plain box is often used without text, so there the keyboard stays with the canvas.
         if (shape != BoxShape.Box) BoxPanel.EditText();
     }
@@ -384,6 +415,7 @@ public partial class MainWindow : Window
     private void Brush_Click(object sender, RoutedEventArgs e) => ToggleBrush(BrushMode.Paint);
     private void Smudge_Click(object sender, RoutedEventArgs e) => ToggleBrush(BrushMode.Smudge);
     private void Clone_Click(object sender, RoutedEventArgs e) => ToggleBrush(BrushMode.Clone);
+    private void Spray_Click(object sender, RoutedEventArgs e) => ToggleBrush(BrushMode.Spray);
 
     /// <summary>Opens the brush in a mode, switches it to that mode, or puts it away if it is already in it.</summary>
     internal void ToggleBrush(BrushMode mode)
@@ -402,6 +434,9 @@ public partial class MainWindow : Window
     }
 
     private void LayersPanel_AddMaskRequested(object? sender, EventArgs e) => AddMask();
+
+    /// <summary>The layers take as much room as they need, but leave at least half of it to the settings.</summary>
+    private void SidePanel_SizeChanged(object sender, SizeChangedEventArgs e) => LayersPanel.MaxHeight = Math.Max(140, e.NewSize.Height * 0.45);
 
     /// <summary>Adds a mask layer and picks up the pen to draw on it.</summary>
     internal void AddMask()
@@ -506,6 +541,7 @@ public partial class MainWindow : Window
         BrushButton.Background = Surface.Tool is BrushTool { Mode: BrushMode.Paint } ? active : idle;
         SmudgeButton.Background = Surface.Tool is BrushTool { Mode: BrushMode.Smudge } ? active : idle;
         CloneButton.Background = Surface.Tool is BrushTool { Mode: BrushMode.Clone } ? active : idle;
+        SprayButton.Background = Surface.Tool is BrushTool { Mode: BrushMode.Spray } ? active : idle;
     }
 
     private void FitCanvas_Click(object sender, RoutedEventArgs e) => Active?.FitCanvasToContents();
@@ -952,6 +988,7 @@ public partial class MainWindow : Window
         Shortcut.Fill => Do(ToggleBucket),
         Shortcut.Smudge => Do(() => ToggleBrush(BrushMode.Smudge)),
         Shortcut.Clone => Do(() => ToggleBrush(BrushMode.Clone)),
+        Shortcut.Spray => Do(() => ToggleBrush(BrushMode.Spray)),
         Shortcut.Wand => Do(ToggleWand),
         Shortcut.Crop => Do(ToggleCrop),
         Shortcut.Text => Do(() => AddBox(BoxShape.None)),
@@ -960,6 +997,7 @@ public partial class MainWindow : Window
         Shortcut.Mask => Do(AddMask),
         Shortcut.Hide => Do(ToggleHidden),
         Shortcut.Rotate => Do(() => Active?.RotateQuarter(clockwise: true)),
+        Shortcut.Mirror => Do(() => Active?.Mirror(vertically: false)),
         _ => null, // picking a colour only means something while a tool with a colour is open
     };
 
@@ -1010,6 +1048,8 @@ public partial class MainWindow : Window
             (ModifierKeys.None, Key.Enter) when Active?.SelectedLayer is BoxLayer => Do(BoxPanel.EditText),
             (ModifierKeys.None, _) when Keys.Find(key) is { } shortcut => Run(shortcut),
             (shift, _) when key == Keys[Shortcut.Rotate] => Do(() => Active?.RotateQuarter(clockwise: false)),
+            (shift, _) when key == Keys[Shortcut.Mirror] => Do(() => Active?.Mirror(vertically: true)),
+            (ctrl, Key.M) => Do(() => Active?.MergeDown()),
             (ctrl, Key.OemCloseBrackets) => Do(() => Active?.Reorder(1)),
             (ctrl, Key.OemOpenBrackets) => Do(() => Active?.Reorder(-1)),
             (ModifierKeys.None or shift, Key.Left) => Nudge(-1, 0),

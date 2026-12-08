@@ -5,7 +5,10 @@ using System.Windows.Media;
 namespace LiteEditor.Models;
 
 /// <summary>The shapes of a box. New ones go at the end, because saved canvases name them.</summary>
-public enum BoxShape { None, Box, Rounded, Oval, Speech, SpeechOval, Thought, Shout }
+public enum BoxShape { None, Box, Rounded, Oval, Speech, SpeechOval, Thought, Shout, ShoutBox }
+
+/// <summary>How the letters are bent. New ones go at the end, because saved canvases name them.</summary>
+public enum TextWarp { None, Arch, Wave, Bulge, Slant }
 
 /// <summary>
 /// A shape that can hold text. A text box is one without a visible shape, and a speech box is one
@@ -23,6 +26,9 @@ public sealed record BoxLayer(string Name, Point Center, Size Size, double Rotat
     // How far in the points between the spikes of a shout go, as a fraction of the box.
     private const double BurstInner = 0.78;
 
+    // How far the spikes of a shout box stick out of its corners, as a fraction of its short side.
+    private const double SpikeDepth = 0.16;
+
     public BoxShape Shape { get; init; }
 
     public string Text { get; init; } = "";
@@ -33,9 +39,35 @@ public sealed record BoxLayer(string Name, Point Center, Size Size, double Rotat
     public TextAlignment Alignment { get; init; } = TextAlignment.Center;
     public Color TextColor { get; init; } = Colors.Black;
 
+    /// <summary>Letters that blend from <see cref="TextColor"/> at the top to <see cref="TextColor2"/> at the bottom.</summary>
+    public bool TextGradient { get; init; }
+
+    public Color TextColor2 { get; init; } = Color.FromRgb(0xFF, 0x8C, 0x00);
+
+    public TextWarp Warp { get; init; }
+
+    /// <summary>How much the letters bend, from -1 to 1; a negative amount bends them the other way.</summary>
+    public double WarpAmount { get; init; } = 0.5;
+
+    private bool IsWarped => Warp != TextWarp.None && Math.Abs(WarpAmount) > 0.005;
+
     public Color Fill { get; init; } = Colors.White;
     public Color Outline { get; init; } = Colors.Black;
     public double OutlineWidth { get; init; } = 4;
+
+    /// <summary>A line around the letters, as wide as this outside them. 0 for none.</summary>
+    public double TextOutlineWidth { get; init; }
+
+    public Color TextOutline { get; init; } = Colors.Black;
+
+    /// <summary>How far down and to the right the letters cast a shadow. 0 for none.</summary>
+    public double ShadowDistance { get; init; }
+
+    public Color ShadowColor { get; init; } = Color.FromArgb(160, 0, 0, 0);
+
+    private bool HasTextOutline => TextOutlineWidth > 0 && TextOutline.A > 0;
+
+    private bool HasShadow => ShadowDistance > 0 && ShadowColor.A > 0;
 
     /// <summary>A dashed outline, as for a whisper.</summary>
     public bool Dashed { get; init; }
@@ -46,7 +78,7 @@ public sealed record BoxLayer(string Name, Point Center, Size Size, double Rotat
     /// <summary>The tip of a speech box's tail, as a fraction of the size, measured from the centre.</summary>
     public Vector Tail { get; init; } = new(-0.25, 0.85);
 
-    public bool HasTail => Shape is BoxShape.Speech or BoxShape.SpeechOval or BoxShape.Thought or BoxShape.Shout;
+    public bool HasTail => Shape is BoxShape.Speech or BoxShape.SpeechOval or BoxShape.Thought or BoxShape.Shout or BoxShape.ShoutBox;
 
     /// <summary>A thought bubble has a trail of circles, which does not bend.</summary>
     public bool CanCurveTail => HasTail && Shape != BoxShape.Thought;
@@ -59,6 +91,7 @@ public sealed record BoxLayer(string Name, Point Center, Size Size, double Rotat
         BoxShape.None => "Text",
         BoxShape.Thought => "Thought bubble",
         BoxShape.Shout => "Shout",
+        BoxShape.ShoutBox => "Shout box",
         _ when HasTail => Dashed ? "Whisper" : "Speech box",
         _ => "Box",
     };
@@ -109,15 +142,26 @@ public sealed record BoxLayer(string Name, Point Center, Size Size, double Rotat
     {
         get
         {
-            if (!HasTail) return Bounds;
+            // The outline and shadow of the letters can reach past the box.
+            var effects = (HasTextOutline ? TextOutlineWidth : 0) + (HasShadow ? ShadowDistance : 0);
+            var bounds = HasText && effects > 0 ? Rect.Inflate(Bounds, effects, effects) : Bounds;
+            if (!HasTail) return bounds;
+
             // The tail can bend, and a thought bubble's circles are wider than its tip.
             var body = CreateBody();
             body.Transform = new MatrixTransform(LocalToCanvas);
             var reach = VisibleOutline / 2;
             var tail = Rect.Union(body.Bounds, new Rect(TailTip, TailTip));
-            return Rect.Union(Bounds, Rect.Inflate(tail, reach, reach));
+            return Rect.Union(bounds, Rect.Inflate(tail, reach, reach));
         }
     }
+
+    /// <summary>Mirrors the shape and where its tail points, but never the text, which must stay readable.</summary>
+    public override Layer Mirror(bool vertically) => this with
+    {
+        Rotation = NormalizeAngle(-Rotation),
+        Tail = vertically ? new Vector(Tail.X, -Tail.Y) : new Vector(-Tail.X, Tail.Y),
+    };
 
     /// <summary>Changes the shape, making sure that a text box turned into a box can be seen.</summary>
     public BoxLayer WithShape(BoxShape shape)
@@ -129,14 +173,25 @@ public sealed record BoxLayer(string Name, Point Center, Size Size, double Rotat
     // ---- Size ----
 
     /// <summary>Space between the edge of the box and the text.</summary>
-    private double Margin => VisibleOutline + FontSize * (Shape == BoxShape.None ? 0.1 : Inside < 1 ? 0.15 : 0.4);
+    private double Margin => VisibleOutline + (HasTextOutline ? TextOutlineWidth : 0)
+        + FontSize * (Shape == BoxShape.None ? 0.1 : Inside < 1 || Shape == BoxShape.ShoutBox ? 0.15 : 0.4);
 
-    private double TextWidth(double width) => Math.Max(1, width * Inside - 2 * Margin);
+    // A shout box's spikes take the same room off every side, whatever its shape.
+    private double SpikeRoom(double width, double height) => Shape == BoxShape.ShoutBox ? SpikeDepth * Math.Min(width, height) : 0;
+
+    private double TextWidth(double width) => Math.Max(1, width * Inside - 2 * SpikeRoom(width, Size.Height) - 2 * Margin);
 
     private double HeightFor(double width)
     {
         if (!HasText && Shape != BoxShape.None) return MinSide;
-        return Math.Max(MinSide, (LayOut(width).Height + 2 * Margin) / Inside);
+        var content = TextHeight(width) + 2 * Margin;
+        if (Shape == BoxShape.ShoutBox)
+        {
+            // Spikes in proportion to the height while it is the short side, to the width after that.
+            var height = content / (1 - 2 * SpikeDepth);
+            return Math.Max(MinSide, height <= width ? height : content + 2 * SpikeDepth * width);
+        }
+        return Math.Max(MinSide, content / Inside);
     }
 
     /// <summary>Text boxes are exactly as high as their text; other boxes only grow to hold it.</summary>
@@ -180,7 +235,14 @@ public sealed record BoxLayer(string Name, Point Center, Size Size, double Rotat
     {
         var size = Scaled(factor);
         var applied = size.Width / Size.Width;
-        return this with { Size = size, FontSize = FontSize * applied, OutlineWidth = OutlineWidth * applied };
+        return this with
+        {
+            Size = size,
+            FontSize = FontSize * applied,
+            OutlineWidth = OutlineWidth * applied,
+            TextOutlineWidth = TextOutlineWidth * applied,
+            ShadowDistance = ShadowDistance * applied,
+        };
     }
 
     // ---- Drawing ----
@@ -206,6 +268,7 @@ public sealed record BoxLayer(string Name, Point Center, Size Size, double Rotat
         {
             BoxShape.Thought => Cloud(w, h),
             BoxShape.Shout => Burst(w, h),
+            BoxShape.ShoutBox => SpikyBox(w, h),
             _ when IsOval => new EllipseGeometry(r),
             _ => new RectangleGeometry(r, radius, radius),
         };
@@ -230,6 +293,13 @@ public sealed record BoxLayer(string Name, Point Center, Size Size, double Rotat
             if (v.Length <= 1) return body;
             v.Normalize();
             root = new Point(v.X * 0.75 * w / 2, v.Y * 0.75 * h / 2);
+        }
+        else if (Shape == BoxShape.ShoutBox)
+        {
+            if (r.Contains(tip)) return body;
+            var depth = SpikeDepth * Math.Min(w, h);
+            var inset = Math.Min(depth + halfWidth, Math.Min(w, h) / 2);
+            root = new Point(Math.Clamp(tip.X, r.Left + inset, r.Right - inset), Math.Clamp(tip.Y, r.Top + inset, r.Bottom - inset));
         }
         else
         {
@@ -365,6 +435,118 @@ public sealed record BoxLayer(string Name, Point Center, Size Size, double Rotat
         return new PathGeometry([figure]);
     }
 
+    /// <summary>
+    /// A rectangle with straight sides and three spikes bursting out of each corner, for shouting in
+    /// a square box. The spikes reach the edge of the box.
+    /// </summary>
+    private static Geometry SpikyBox(double w, double h)
+    {
+        var d = SpikeDepth * Math.Min(w, h);
+        var (a, b) = (w / 2 - d, h / 2 - d);
+
+        // Each corner of the inner rectangle, with the outward directions of the side that leads to
+        // it and of the side that leads away from it, going clockwise from the top left.
+        (Point Corner, Vector In, Vector Out)[] corners =
+        [
+            (new(-a, -b), new(-1, 0), new(0, -1)),
+            (new(a, -b), new(0, -1), new(1, 0)),
+            (new(a, b), new(1, 0), new(0, 1)),
+            (new(-a, b), new(0, 1), new(-1, 0)),
+        ];
+        var points = new List<Point>();
+        foreach (var (c, n1, n2) in corners)
+        {
+            points.Add(c - 1.4 * d * n2);              // where the burst starts on the side leading in
+            points.Add(c + d * n1 - 0.9 * d * n2);     // a spike out of that side
+            points.Add(c - 0.6 * d * n2);
+            points.Add(c + d * n1 + d * n2);           // a spike out of the corner, to the corner of the box
+            points.Add(c - 0.6 * d * n1);
+            points.Add(c + d * n2 - 0.9 * d * n1);     // a spike out of the side leading away
+            points.Add(c - 1.4 * d * n1);              // then straight along that side
+        }
+        return new PathGeometry([new PathFigure(points[0], [new PolyLineSegment(points.Skip(1), true)], closed: true)]);
+    }
+
+    // ---- Letters ----
+
+    private double TextHeight(double width)
+    {
+        var text = LayOut(width);
+        return IsWarped ? Math.Max(text.Height, Letters(text).Bounds.Height) : text.Height;
+    }
+
+    /// <summary>The letters as shapes, bent if they should be, centred on the middle of the box.</summary>
+    private Geometry Letters(FormattedText text)
+    {
+        var letters = text.BuildGeometry(new Point(-text.MaxTextWidth / 2, -text.Height / 2));
+        if (!IsWarped || letters.Bounds.IsEmpty) return letters;
+
+        var bounds = letters.Bounds;
+        var flat = letters.GetFlattenedPathGeometry(Math.Max(0.01, FontSize * 0.004), ToleranceType.Absolute);
+        var step = Math.Max(0.05, FontSize * 0.04); // long straight edges must bend too
+        var warped = new PathGeometry { FillRule = flat.FillRule };
+        foreach (var figure in flat.Figures)
+        {
+            var points = new List<Point>();
+            var last = figure.StartPoint;
+            points.Add(Bend(last, bounds));
+            foreach (var segment in figure.Segments)
+            {
+                IEnumerable<Point> ends = segment switch
+                {
+                    LineSegment line => [line.Point],
+                    PolyLineSegment poly => poly.Points,
+                    _ => [],
+                };
+                foreach (var end in ends)
+                {
+                    var pieces = Math.Max(1, (int)Math.Ceiling((end - last).Length / step));
+                    for (var k = 1; k <= pieces; k++) points.Add(Bend(last + (end - last) * k / pieces, bounds));
+                    last = end;
+                }
+            }
+            warped.Figures.Add(new PathFigure(points[0], [new PolyLineSegment(points.Skip(1), true)], figure.IsClosed));
+        }
+
+        // Back in the middle, as bending moves the letters up or down.
+        var moved = warped.Bounds;
+        warped.Transform = new TranslateTransform(-(moved.Left + moved.Width / 2), -(moved.Top + moved.Height / 2));
+        return warped;
+    }
+
+    /// <summary>Where a point of the letters goes when they are bent.</summary>
+    private Point Bend(Point p, Rect bounds)
+    {
+        var (cx, cy) = (bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2);
+        var u = bounds.Width > 0 ? (p.X - cx) / (bounds.Width / 2) : 0;
+        var y = p.Y - cy;
+        var s = Math.Clamp(WarpAmount, -1, 1);
+        switch (Warp)
+        {
+            case TextWarp.Arch:
+            {
+                // Along a circle, so the letters fan out like a rainbow: up for a positive amount, down for negative.
+                var radius = bounds.Width / (s * Math.PI * 0.8);
+                var angle = (p.X - cx) / radius;
+                return new Point(cx + (radius - y) * Math.Sin(angle), cy + radius - (radius - y) * Math.Cos(angle));
+            }
+            case TextWarp.Wave:
+                // Up on the left and down on the right for a positive amount.
+                return new Point(p.X, p.Y + s * FontSize * 0.4 * Math.Sin(Math.PI * u));
+            case TextWarp.Slant:
+                // Rising to the right for a positive amount; the letters stay upright.
+                return new Point(p.X, p.Y - s * 0.5 * (p.X - cx));
+            case TextWarp.Bulge:
+                return new Point(p.X, cy + y * (1 + s * 0.8 * (1 - u * u)));
+            default:
+                return p;
+        }
+    }
+
+    private Brush TextBrush => TextGradient
+        ? new LinearGradientBrush(TextColor, TextColor2, 90)
+        : new SolidColorBrush(TextColor);
+
     public void Draw(DrawingContext dc)
     {
         dc.PushTransform(new MatrixTransform(LocalToCanvas));
@@ -386,8 +568,26 @@ public sealed record BoxLayer(string Name, Point Center, Size Size, double Rotat
         {
             // Drawn as outlines, so that letters look and wrap the same at every zoom and export size.
             var text = LayOut(Size.Width);
-            dc.DrawGeometry(new SolidColorBrush(TextColor), null,
-                text.BuildGeometry(new Point(-text.MaxTextWidth / 2, -text.Height / 2)));
+            var letters = Letters(text);
+
+            // The outline goes under the letters, so that it only shows outside them and their
+            // shapes keep their full weight.
+            var outline = HasTextOutline
+                ? new Pen(new SolidColorBrush(TextOutline), 2 * TextOutlineWidth) { LineJoin = PenLineJoin.Round }
+                : null;
+            if (HasShadow)
+            {
+                var offset = ShadowDistance / Math.Sqrt(2);
+                var shadow = new SolidColorBrush(ShadowColor);
+                dc.PushTransform(new TranslateTransform(offset, offset));
+                // One shape, so that a see-through shadow is even and not darker where outline and letters overlap.
+                var shape = outline == null ? letters
+                    : Geometry.Combine(letters, letters.GetWidenedPathGeometry(outline), GeometryCombineMode.Union, null);
+                dc.DrawGeometry(shadow, null, shape);
+                dc.Pop();
+            }
+            if (outline != null) dc.DrawGeometry(null, outline, letters);
+            dc.DrawGeometry(TextBrush, null, letters);
         }
         dc.Pop();
     }

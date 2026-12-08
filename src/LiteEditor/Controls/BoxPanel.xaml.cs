@@ -24,12 +24,28 @@ public partial class BoxPanel : UserControl
         new("Speech oval", BoxShape.SpeechOval),
         new("Thought", BoxShape.Thought),
         new("Shout", BoxShape.Shout),
+        new("Shout box", BoxShape.ShoutBox),
+    ];
+
+    private sealed record WarpOption(string Name, TextWarp Warp)
+    {
+        public override string ToString() => Name;
+    }
+
+    private static readonly WarpOption[] Warps =
+    [
+        new("Straight", TextWarp.None),
+        new("Arch", TextWarp.Arch),
+        new("Wave", TextWarp.Wave),
+        new("Bulge", TextWarp.Bulge),
+        new("Slant", TextWarp.Slant),
     ];
 
     public BoxPanel()
     {
         InitializeComponent();
         ShapeBox.ItemsSource = Shapes;
+        WarpBox.ItemsSource = Warps;
 
         // Listing the installed fonts takes a moment, so wait until they are needed.
         IsVisibleChanged += (_, _) =>
@@ -42,7 +58,7 @@ public partial class BoxPanel : UserControl
     /// <summary>Raised after a choice, so that the canvas can take the keyboard back.</summary>
     public event EventHandler? Done;
 
-    private IEnumerable<ColorButton> ColorButtons => [TextColorButton, FillButton, OutlineButton];
+    private IEnumerable<ColorButton> ColorButtons => [TextColorButton, TextColor2Button, FillButton, OutlineButton, TextOutlineButton, ShadowButton];
 
     public bool IsPickerOpen => ColorButtons.Any(b => b.IsOpen);
 

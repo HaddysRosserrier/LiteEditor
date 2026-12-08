@@ -43,6 +43,7 @@ public sealed record PhotoLayer(string Name, BitmapSource Source, Point Center, 
             var m = Matrix.Identity;
             m.Translate(-(Area.X + Area.Width / 2.0), -(Area.Y + Area.Height / 2.0));
             m.Scale(Size.Width / Area.Width, Size.Height / Area.Height);
+            ApplyMirror(ref m);
             m.Rotate(Rotation);
             m.Translate(Center.X, Center.Y);
             return m;

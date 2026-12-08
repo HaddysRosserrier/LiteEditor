@@ -119,7 +119,7 @@ public static class CanvasRenderer
     /// </summary>
     public static BitmapSource RenderLayer(Layer layer)
     {
-        if (layer is PhotoLayer { QuarterTurns: { } turns } photo) return Turned(photo.Image, turns);
+        if (layer is PhotoLayer { QuarterTurns: { } turns } photo) return Turned(photo.Image, turns, photo.MirroredX, photo.MirroredY);
 
         layer = layer with { Hidden = false };
         var b = layer.Extent;
@@ -127,6 +127,27 @@ public static class CanvasRenderer
         var state = new CanvasState(Math.Max(1, (int)Math.Ceiling(b.Width)), Math.Max(1, (int)Math.Ceiling(b.Height)), Colors.Transparent,
             [layer with { Center = layer.Center - (Vector)b.TopLeft }]);
         return Render(state, FullDetailScale(state, out _));
+    }
+
+    /// <summary>
+    /// Flattens layers, back to front, into one photo that covers everything they draw, at the
+    /// resolution of the most detailed photo among them. Null if they draw nothing.
+    /// </summary>
+    public static PhotoLayer? Merge(string name, IReadOnlyList<Layer> layers)
+    {
+        var extent = layers.Select(l => l.Extent).Aggregate(Rect.Empty, Rect.Union);
+        if (extent.IsEmpty) return null;
+
+        // Whole canvas pixels, so that a photo shown at its own size stays exactly as sharp.
+        var left = Math.Floor(extent.Left + 1e-3);
+        var top = Math.Floor(extent.Top + 1e-3);
+        var width = Math.Max(1, (int)Math.Ceiling(extent.Right - 1e-3 - left));
+        var height = Math.Max(1, (int)Math.Ceiling(extent.Bottom - 1e-3 - top));
+        var state = new CanvasState(width, height, Colors.Transparent,
+            [.. layers.Select(l => l with { Center = l.Center - new Vector(left, top), Hidden = false })]);
+
+        var image = PhotoLoader.Materialize(Render(state, FullDetailScale(state, out _)));
+        return new PhotoLayer(name, image, new Point(left + width / 2.0, top + height / 2.0), new Size(width, height));
     }
 
     /// <summary>Draws a layer at <paramref name="scale"/> output pixels per canvas pixel, hidden or not.</summary>
@@ -153,20 +174,28 @@ public static class CanvasRenderer
             var bottomRight = new Point(
                 Math.Max(topLeft.X + 1, Math.Round(b.Right * scale)),
                 Math.Max(topLeft.Y + 1, Math.Round(b.Bottom * scale)));
-            dc.DrawImage(Turned(layer.Image, turns), new Rect(topLeft, bottomRight));
+            dc.DrawImage(Turned(layer.Image, turns, layer.MirroredX, layer.MirroredY), new Rect(topLeft, bottomRight));
             return;
         }
 
-        var m = layer.RotationMatrix;
+        var m = layer.PixelsToCanvas;
         m.Scale(scale, scale);
         dc.PushTransform(new MatrixTransform(m));
-        dc.DrawImage(layer.Image, layer.LocalRect);
+        dc.DrawImage(layer.Image, ShownArea(layer));
         dc.Pop();
     }
 
-    private static BitmapSource Turned(BitmapSource source, int quarterTurns) => quarterTurns == 0
-        ? source
-        : PhotoLoader.Materialize(new TransformedBitmap(source, new RotateTransform(quarterTurns * 90)));
+    /// <summary>Where <see cref="PhotoLayer.Image"/> goes, in the photo pixels of <see cref="PhotoLayer.PixelsToCanvas"/>.</summary>
+    public static Rect ShownArea(PhotoLayer layer) => new(layer.Area.X, layer.Area.Y, layer.Area.Width, layer.Area.Height);
+
+    private static BitmapSource Turned(BitmapSource source, int quarterTurns, bool mirroredX = false, bool mirroredY = false)
+    {
+        if (quarterTurns == 0 && !mirroredX && !mirroredY) return source;
+        var transform = new TransformGroup();
+        if (mirroredX || mirroredY) transform.Children.Add(new ScaleTransform(mirroredX ? -1 : 1, mirroredY ? -1 : 1));
+        transform.Children.Add(new RotateTransform(quarterTurns * 90));
+        return PhotoLoader.Materialize(new TransformedBitmap(source, transform));
+    }
 
     /// <summary>
     /// Runs rendering work off the UI thread. WPF attaches a dispatcher to any thread that renders,

@@ -52,6 +52,7 @@ public partial class BrushPanel : UserControl
         PaintButton.IsChecked = tool.Mode == BrushMode.Paint;
         SmudgeButton.IsChecked = tool.Mode == BrushMode.Smudge;
         CloneButton.IsChecked = tool.Mode == BrushMode.Clone;
+        SprayButton.IsChecked = tool.Mode == BrushMode.Spray;
         ColorBox.Color = tool.Color; // it can also come from the canvas or the palette keys
         if (ToSize(SizeSlider.Value) != tool.Size) SizeSlider.Value = ToSlider(tool.Size);
         SizeText.Text = $"{tool.Size} px";
@@ -61,8 +62,10 @@ public partial class BrushPanel : UserControl
         StrengthText.Text = $"{Math.Round(tool.Strength * 100)}%";
         _showing = false;
 
-        ColorPanel.Visibility = tool.Mode == BrushMode.Paint ? Visibility.Visible : Visibility.Collapsed;
-        StrengthPanel.Visibility = tool.Mode == BrushMode.Smudge ? Visibility.Visible : Visibility.Collapsed;
+        ColorPanel.Visibility = tool.UsesColor ? Visibility.Visible : Visibility.Collapsed;
+        StrengthPanel.Visibility = tool.Mode is BrushMode.Smudge or BrushMode.Spray ? Visibility.Visible : Visibility.Collapsed;
+        StrengthLabel.Text = tool.Mode == BrushMode.Spray ? "Density" : "Strength";
+        StrengthSlider.ToolTip = tool.Mode == BrushMode.Spray ? "How thickly the specks come out" : "How far colours are carried along";
         MessageText.Text = tool.Message ?? tool.Mode switch
         {
             BrushMode.Clone => tool.HasSource ? "Copying from the marked spot." : "Alt-click the spot to copy from.",
@@ -72,13 +75,14 @@ public partial class BrushPanel : UserControl
         {
             BrushMode.Paint => Tips.BrushHelp,
             BrushMode.Smudge => "Drag over the canvas to smear colours, like a finger in wet paint.",
+            BrushMode.Spray => "Hold the button down to spray specks of colour; the longer you hold still, the thicker it gets. Fade gathers more specks in the middle.",
             _ => "Alt-click a spot to copy from, then paint where it should go. The copy follows the brush; Alt-click again for a new spot.",
         };
     }
 
     private void Mode_Click(object sender, RoutedEventArgs e)
     {
-        if (_tool != null) _tool.Mode = sender == CloneButton ? BrushMode.Clone : sender == SmudgeButton ? BrushMode.Smudge : BrushMode.Paint;
+        if (_tool != null) _tool.Mode = sender == SprayButton ? BrushMode.Spray : sender == CloneButton ? BrushMode.Clone : sender == SmudgeButton ? BrushMode.Smudge : BrushMode.Paint;
         _surface?.Focus();
     }
 

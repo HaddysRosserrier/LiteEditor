@@ -5,7 +5,7 @@ using System.Windows.Input;
 namespace LiteEditor;
 
 /// <summary>What a single letter key does.</summary>
-public enum Shortcut { Pen, Erase, Brush, Fill, Smudge, Clone, Wand, Crop, Text, Box, Speech, Mask, Hide, Rotate, PickColor }
+public enum Shortcut { Pen, Erase, Brush, Fill, Smudge, Clone, Wand, Crop, Text, Box, Speech, Mask, Hide, Rotate, PickColor, Mirror, Spray }
 
 /// <summary>
 /// The letter keys that pick tools and add things, all in one place. To change one, change it in
@@ -23,6 +23,7 @@ public sealed class Shortcuts
         (Shortcut.Fill, Key.F),
         (Shortcut.Smudge, Key.Q),
         (Shortcut.Clone, Key.W),
+        (Shortcut.Spray, Key.G),
         (Shortcut.Wand, Key.E),
         (Shortcut.Speech, Key.V),
         (Shortcut.Text, Key.T),
@@ -32,6 +33,7 @@ public sealed class Shortcuts
         (Shortcut.Hide, Key.H),
         (Shortcut.Rotate, Key.R), // Shift turns the other way
         (Shortcut.PickColor, Key.I),
+        (Shortcut.Mirror, Key.X), // Shift mirrors top to bottom
     ];
 
     private readonly Dictionary<Shortcut, Key> _keys = Defaults.ToDictionary(d => d.Shortcut, d => d.Key);
@@ -92,9 +94,16 @@ public static class Tips
     public static string Brush => $"Brush: paint with a soft or sharp edge ({K(Shortcut.Brush)})";
     public static string Smudge => $"Smudge: smear colours ({K(Shortcut.Smudge)})";
     public static string Clone => $"Clone: paint copies of another spot ({K(Shortcut.Clone)})";
+    public static string Spray => $"Spray: specks of colour, like a spray can ({K(Shortcut.Spray)})";
     public static string RotateLeft => $"Rotate left 90° (Shift+{K(Shortcut.Rotate)})";
     public static string RotateRight => $"Rotate right 90° ({K(Shortcut.Rotate)})";
     public static string Crop => $"Crop photo ({K(Shortcut.Crop)})";
+    public static string MirrorH => $"Mirror left to right ({K(Shortcut.Mirror)})";
+    public static string MirrorV => $"Mirror top to bottom (Shift+{K(Shortcut.Mirror)})";
+    public static string WordArt => "Word art: text with an outline and a shadow, to stand out";
+    public static string MergeDown =>
+        "Merge down (Ctrl+M): flatten the selected layer into the one under it, so that they move together. " +
+        "Text, boxes and lines in them can no longer be changed on their own afterwards.";
     public static string Wand => $"Magic wand: cut out areas by colour ({K(Shortcut.Wand)})";
     public static string AddMask => $"Add a mask layer: draw and fill on it without changing anything underneath ({K(Shortcut.Mask)})";
     public static string Hide => $"Hide ({K(Shortcut.Hide)})";
@@ -106,6 +115,7 @@ public static class Tips
     public static string BrushPaint => $"Paint with a colour ({K(Shortcut.Brush)})";
     public static string BrushSmudge => $"Smear colours along the stroke ({K(Shortcut.Smudge)})";
     public static string BrushClone => $"Paint copies of another spot ({K(Shortcut.Clone)})";
+    public static string BrushSpray => $"Spray specks of colour; hold still to spray more ({K(Shortcut.Spray)})";
 
     public static string PenHelp =>
         $"Draw on the canvas. Hold Shift for a straight line, and Alt-click (or press {K(Shortcut.PickColor)}) to take a colour from the canvas. " +

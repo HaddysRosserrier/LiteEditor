@@ -22,10 +22,12 @@ public static class CanvasFile
 
     // Version 2 added crops and cut-outs, version 3 boxes, version 4 drawings and paint, version 5
     // hidden layers and mask layers, version 6 pixels changed with the smudge and clone brush, and
-    // version 7 thought and shout bubbles, dashed outlines and curved tails.
+    // version 7 thought and shout bubbles, dashed outlines and curved tails, and version 8 mirrored
+    // photos and drawings and outlined or shadowed text, and version 9 shout boxes and bent or
+    // gradient text.
     // Each canvas is written as the lowest version that can hold it, so that older copies can open as
     // much as possible.
-    private const int CurrentVersion = 7;
+    private const int CurrentVersion = 9;
     private const string LayoutEntry = "canvas.json";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -47,7 +49,7 @@ public static class CanvasFile
 
     private sealed record PhotoEntry(
         string Name, string File, double CenterX, double CenterY, double Width, double Height, double Rotation,
-        Crop? Crop = null, string? Mask = null, PaintEntry[]? Paints = null, bool? Hidden = null);
+        Crop? Crop = null, string? Mask = null, PaintEntry[]? Paints = null, bool? Hidden = null, bool? MirroredX = null, bool? MirroredY = null);
 
     private sealed record PaintEntry(string Color, string Mask);
 
@@ -56,13 +58,15 @@ public static class CanvasFile
         int Index, string Name, double CenterX, double CenterY, double Width, double Height, double Rotation, BoxShape Shape,
         string Text, string Font, double FontSize, bool Bold, bool Italic, TextAlignment Alignment, string TextColor,
         string Fill, string Outline, double OutlineWidth, double TailX, double TailY, bool? Hidden = null,
-        bool? Dashed = null, bool? CurvedTail = null);
+        bool? Dashed = null, bool? CurvedTail = null,
+        string? TextOutline = null, double? TextOutlineWidth = null, string? ShadowColor = null, double? ShadowDistance = null,
+        TextWarp? Warp = null, double? WarpAmount = null, string? TextColor2 = null);
 
     /// <param name="Index">Position among all layers, counted from the back.</param>
     private sealed record DrawingEntry(
         int Index, string Name, double CenterX, double CenterY, double Width, double Height, double Rotation,
         double OriginX, double OriginY, double BaseWidth, double BaseHeight, StrokeEntry[] Strokes, FillEntry[] Fills,
-        bool? Hidden = null, bool? Mask = null);
+        bool? Hidden = null, bool? Mask = null, bool? MirroredX = null, bool? MirroredY = null);
 
     /// <param name="Points">x and y of each point, one after the other.</param>
     private sealed record StrokeEntry(string Color, double Width, double[] Points);
@@ -89,7 +93,11 @@ public static class CanvasFile
             state.Layers.IndexOf(b), b.Name, b.Center.X, b.Center.Y, b.Size.Width, b.Size.Height, b.Rotation, b.Shape,
             b.Text, b.Font, b.FontSize, b.Bold, b.Italic, b.Alignment, b.TextColor.ToString(),
             b.Fill.ToString(), b.Outline.ToString(), b.OutlineWidth, b.Tail.X, b.Tail.Y, HiddenEntry(b),
-            b.Dashed ? true : null, b.CurvedTail ? true : null)).ToArray();
+            b.Dashed ? true : null, b.CurvedTail ? true : null,
+            b.TextOutlineWidth > 0 ? b.TextOutline.ToString() : null, b.TextOutlineWidth > 0 ? b.TextOutlineWidth : null,
+            b.ShadowDistance > 0 ? b.ShadowColor.ToString() : null, b.ShadowDistance > 0 ? b.ShadowDistance : null,
+            b.Warp != TextWarp.None ? b.Warp : null, b.Warp != TextWarp.None ? b.WarpAmount : null,
+            b.TextGradient ? b.TextColor2.ToString() : null)).ToArray();
 
         string AddMask(PhotoMask m)
         {
@@ -122,7 +130,7 @@ public static class CanvasFile
                     f.Area.X, f.Area.Y, f.Area.Width, f.Area.Height, true),
                 _ => throw new NotSupportedException(),
             })],
-            HiddenEntry(d), d.IsMask ? true : null)).ToArray();
+            HiddenEntry(d), d.IsMask ? true : null, d.MirroredX ? true : null, d.MirroredY ? true : null)).ToArray();
 
         foreach (var l in state.Layers.OfType<PhotoLayer>())
         {
@@ -137,10 +145,13 @@ public static class CanvasFile
             var mask = l.Mask == null ? null : AddMask(l.Mask);
             var paints = l.Paints.IsEmpty ? null : l.Paints.Select(p => new PaintEntry(p.Color.ToString(), AddMask(p.Mask))).ToArray();
             var crop = l.Area == l.WholeArea ? null : new Crop(l.Area.X, l.Area.Y, l.Area.Width, l.Area.Height);
-            photos.Add(new PhotoEntry(l.Name, file, l.Center.X, l.Center.Y, l.Size.Width, l.Size.Height, l.Rotation, crop, mask, paints, HiddenEntry(l)));
+            photos.Add(new PhotoEntry(l.Name, file, l.Center.X, l.Center.Y, l.Size.Width, l.Size.Height, l.Rotation, crop, mask, paints, HiddenEntry(l), l.MirroredX ? true : null, l.MirroredY ? true : null));
         }
 
-        var version = state.Layers.Any(l => l is BoxLayer { Shape: BoxShape.Thought or BoxShape.Shout } or BoxLayer { Dashed: true } or BoxLayer { CurvedTail: true }) ? 7
+        var version = state.Layers.Any(l => l is BoxLayer { Shape: BoxShape.ShoutBox } or BoxLayer { TextGradient: true }
+                || l is BoxLayer b && b.Warp != TextWarp.None) ? 9
+            : state.Layers.Any(l => l.IsMirrored || l is BoxLayer { TextOutlineWidth: > 0 } or BoxLayer { ShadowDistance: > 0 }) ? 8
+            : state.Layers.Any(l => l is BoxLayer { Shape: BoxShape.Thought or BoxShape.Shout } or BoxLayer { Dashed: true } or BoxLayer { CurvedTail: true }) ? 7
             : patches > 0 ? 6
             : state.Layers.Any(l => l.Hidden || l.IsPinned) ? 5
             : drawings.Length > 0 || state.Layers.Any(l => l is PhotoLayer { Paints.IsEmpty: false }) ? 4
@@ -209,6 +220,8 @@ public static class CanvasFile
                     new Size(p.Width, p.Height), p.Rotation)
                 {
                     Hidden = p.Hidden == true,
+                    MirroredX = p.MirroredX == true,
+                    MirroredY = p.MirroredY == true,
                     Original = photo.Original,
                     Cutout = p.Crop == null && mask == null && paints.IsEmpty ? null : new PhotoCutout(photo.Source, area, mask, paints),
                 });
@@ -251,7 +264,9 @@ public static class CanvasFile
 
     private static BoxLayer ToBox(BoxEntry b)
     {
-        if (b.Width <= 0 || b.Height <= 0 || b.FontSize is <= 0 or > 100_000 || b.OutlineWidth < 0) throw Damaged();
+        if (b.Width <= 0 || b.Height <= 0 || b.FontSize is <= 0 or > 100_000 || b.OutlineWidth < 0
+            || b.TextOutlineWidth is < 0 or > 100_000 || b.ShadowDistance is < 0 or > 100_000
+            || b.WarpAmount is not (null or (>= -1 and <= 1))) throw Damaged();
         return new BoxLayer(b.Name, new Point(b.CenterX, b.CenterY), new Size(b.Width, b.Height), b.Rotation)
         {
             Hidden = b.Hidden == true,
@@ -269,6 +284,14 @@ public static class CanvasFile
             Tail = new Vector(b.TailX, b.TailY),
             Dashed = b.Dashed == true,
             CurvedTail = b.CurvedTail == true,
+            TextOutline = b.TextOutline == null ? Colors.Black : ToColor(b.TextOutline),
+            TextOutlineWidth = b.TextOutlineWidth ?? 0,
+            ShadowColor = b.ShadowColor == null ? new BoxLayer("", default, default).ShadowColor : ToColor(b.ShadowColor),
+            ShadowDistance = b.ShadowDistance ?? 0,
+            Warp = b.Warp ?? TextWarp.None,
+            WarpAmount = b.WarpAmount ?? 0.5,
+            TextGradient = b.TextColor2 != null,
+            TextColor2 = b.TextColor2 == null ? new BoxLayer("", default, default).TextColor2 : ToColor(b.TextColor2),
         };
     }
 
@@ -283,6 +306,8 @@ public static class CanvasFile
         {
             Hidden = d.Hidden == true,
             IsMask = d.Mask == true,
+            MirroredX = d.MirroredX == true,
+            MirroredY = d.MirroredY == true,
             Origin = new Point(d.OriginX, d.OriginY),
             BaseSize = new Size(d.BaseWidth, d.BaseHeight),
             Strokes = [.. d.Strokes.Select(s => new PenStroke(

@@ -275,8 +275,9 @@ public sealed class EditorSurface : FrameworkElement
                 drawn.Draw(dc);
                 continue;
             }
-            dc.PushTransform(new MatrixTransform(layer.RotationMatrix));
-            dc.DrawImage(((PhotoLayer)layer).Image, layer.LocalRect);
+            var photo = (PhotoLayer)layer;
+            dc.PushTransform(new MatrixTransform(photo.PixelsToCanvas));
+            dc.DrawImage(photo.Image, CanvasRenderer.ShownArea(photo));
             dc.Pop();
         }
         dc.Pop();
