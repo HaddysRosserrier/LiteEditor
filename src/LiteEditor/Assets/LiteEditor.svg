@@ -1,109 +1,91 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
   <defs>
-
-    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#3B82F6" />
-      <stop offset="100%" stop-color="#1D4ED8" />
+    <linearGradient id="bgArtist" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FF6B6B" />
+      <stop offset="50%" stop-color="#FF8E53" />
+      <stop offset="100%" stop-color="#FFA62B" />
     </linearGradient>
-
-
-    <linearGradient id="dinoGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+    <linearGradient id="dinoSkin" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#4ADE80" />
-      <stop offset="100%" stop-color="#16A34A" />
+      <stop offset="100%" stop-color="#059669" />
     </linearGradient>
-
-
     <linearGradient id="beretGrad" x1="0%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#F87171" />
-      <stop offset="100%" stop-color="#DC2626" />
+      <stop offset="0%" stop-color="#EF4444" />
+      <stop offset="100%" stop-color="#991B1B" />
     </linearGradient>
-
-
+    <linearGradient id="paletteGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FCD34D" />
+      <stop offset="100%" stop-color="#D97706" />
+    </linearGradient>
     <filter id="dropShadow" x="-10%" y="-10%" width="120%" height="120%">
-      <feDropShadow dx="0" dy="8" stdDeviation="10" flood-color="#0F172A" flood-opacity="0.3" />
+      <feDropShadow dx="0" dy="10" stdDeviation="12" flood-color="#450A0A" flood-opacity="0.35" />
     </filter>
   </defs>
 
+  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgArtist)" />
+  <rect x="28" y="28" width="456" height="456" rx="104" fill="none" stroke="#FFFFFF" stroke-opacity="0.25" stroke-width="4" />
 
-  <rect x="24" y="24" width="464" height="464" rx="108" fill="url(#bgGrad)" />
-
-  <rect x="28" y="28" width="456" height="456" rx="104" fill="none" stroke="#FFFFFF" stroke-opacity="0.2" stroke-width="4" />
-
-
-  <g stroke="#FDE047" stroke-width="10" stroke-linecap="round">
-    <line x1="395" y1="195" x2="435" y2="180" />
-    <line x1="405" y1="235" x2="450" y2="235" />
-    <line x1="395" y1="275" x2="435" y2="290" />
+  <g fill="#FFFFFF" opacity="0.18">
+    <circle cx="80" cy="110" r="30" />
+    <circle cx="105" cy="85" r="16" />
+    <circle cx="60" cy="140" r="12" />
+    <path d="M 390 80 C 430 70, 450 110, 420 120 C 440 150, 390 160, 390 120 Z" />
+    <circle cx="430" cy="390" r="14" />
   </g>
 
-
   <g filter="url(#dropShadow)">
+    <path d="M 90 460 C 100 320, 120 230, 165 170 L 265 240 L 255 330 C 275 365, 285 410, 285 460 Z" fill="url(#dinoSkin)" stroke="#064E3B" stroke-width="10" stroke-linejoin="round" />
+    <path d="M 120 270 L 90 260 L 115 235 Z" fill="#FDE047" stroke="#064E3B" stroke-width="6" stroke-linejoin="round" />
+    <path d="M 112 325 L 80 320 L 105 295 Z" fill="#FDE047" stroke="#064E3B" stroke-width="6" stroke-linejoin="round" />
+    <path d="M 105 380 L 72 380 L 102 350 Z" fill="#FDE047" stroke="#064E3B" stroke-width="6" stroke-linejoin="round" />
 
+    <path d="M 220 190 L 385 180 C 390 235, 375 295, 325 310 C 275 325, 230 290, 215 245 Z" fill="#991B1B" stroke="#064E3B" stroke-width="10" stroke-linejoin="round" />
+    <path d="M 240 275 C 275 255, 315 260, 335 290 C 305 310, 265 305, 240 275 Z" fill="#F43F5E" stroke="#991B1B" stroke-width="4" />
+    <polygon points="270,192 280,222 292,192" fill="#FFFFFF" stroke="#064E3B" stroke-width="4" stroke-linejoin="round" />
+    <polygon points="305,190 318,224 332,188" fill="#FFFFFF" stroke="#064E3B" stroke-width="4" stroke-linejoin="round" />
+    <polygon points="345,185 358,216 368,181" fill="#FFFFFF" stroke="#064E3B" stroke-width="4" stroke-linejoin="round" />
+    <polygon points="275,295 285,272 297,298" fill="#FFFFFF" stroke="#064E3B" stroke-width="4" stroke-linejoin="round" />
+    <polygon points="308,298 320,272 330,295" fill="#FFFFFF" stroke="#064E3B" stroke-width="4" stroke-linejoin="round" />
 
-    <path d="M 275 375 L 315 370 L 325 385" fill="none" stroke="#15803D" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
-    <path d="M 325 385 L 335 380 M 325 385 L 332 395" stroke="#FEF08A" stroke-width="5" stroke-linecap="round" />
+    <path d="M 210 255 C 240 310, 320 325, 365 275 C 372 285, 365 315, 335 328 C 285 348, 220 325, 200 275 Z" fill="url(#dinoSkin)" stroke="#064E3B" stroke-width="9" stroke-linejoin="round" />
 
+    <path d="M 155 195 C 155 130, 205 105, 275 115 C 335 125, 385 140, 395 175 C 400 188, 380 198, 350 194 C 305 188, 260 195, 230 215 Z" fill="url(#dinoSkin)" stroke="#064E3B" stroke-width="10" stroke-linejoin="round" />
+    <ellipse cx="365" cy="150" rx="6" ry="9" transform="rotate(-20 365 150)" fill="#064E3B" />
 
-    <path d="M 105 460 C 110 340, 120 260, 150 185 L 255 240 L 245 335 C 265 370, 275 415, 275 460 Z" fill="url(#dinoGrad)" stroke="#14532D" stroke-width="8" stroke-linejoin="round" />
+    <circle cx="248" cy="158" r="26" fill="#FFFFFF" stroke="#064E3B" stroke-width="8" />
+    <circle cx="254" cy="158" r="13" fill="#0F172A" />
+    <circle cx="258" cy="152" r="5" fill="#FFFFFF" />
+    <path d="M 220 130 L 275 142" stroke="#064E3B" stroke-width="11" stroke-linecap="round" />
 
-
-    <path d="M 225 340 C 245 370, 252 415, 252 460 L 210 460 C 210 420, 205 375, 195 345 Z" fill="#86EFAC" />
-
-
-    <path d="M 118 295 L 92 285 L 114 265 Z" fill="#FACC15" stroke="#14532D" stroke-width="6" stroke-linejoin="round" />
-    <path d="M 111 350 L 82 345 L 108 320 Z" fill="#FACC15" stroke="#14532D" stroke-width="6" stroke-linejoin="round" />
-    <path d="M 107 405 L 78 405 L 105 378 Z" fill="#FACC15" stroke="#14532D" stroke-width="6" stroke-linejoin="round" />
-
-
-    <path d="M 215 190 L 370 185 C 375 235, 360 295, 315 310 C 265 325, 225 290, 210 245 Z" fill="#881337" stroke="#14532D" stroke-width="8" stroke-linejoin="round" />
-
-
-    <path d="M 235 280 C 265 260, 305 265, 325 295 C 295 315, 255 310, 235 280 Z" fill="#FB7185" stroke="#881337" stroke-width="4" />
-
-
-    <polygon points="270,295 280,272 292,298" fill="#FFFFFF" stroke="#14532D" stroke-width="4" stroke-linejoin="round" />
-    <polygon points="300,298 312,272 322,295" fill="#FFFFFF" stroke="#14532D" stroke-width="4" stroke-linejoin="round" />
-    <polygon points="330,290 342,265 348,282" fill="#FFFFFF" stroke="#14532D" stroke-width="4" stroke-linejoin="round" />
-
-
-    <path d="M 205 255 C 235 305, 315 320, 355 275 C 362 285, 355 315, 325 328 C 275 348, 215 325, 195 275 Z" fill="url(#dinoGrad)" stroke="#14532D" stroke-width="8" stroke-linejoin="round" />
-
-
-    <polygon points="265,192 276,222 290,192" fill="#FFFFFF" stroke="#14532D" stroke-width="4" stroke-linejoin="round" />
-    <polygon points="302,190 315,224 328,188" fill="#FFFFFF" stroke="#14532D" stroke-width="4" stroke-linejoin="round" />
-    <polygon points="340,186 352,216 362,182" fill="#FFFFFF" stroke="#14532D" stroke-width="4" stroke-linejoin="round" />
-
-
-    <path d="M 145 195 C 145 135, 195 110, 260 120 C 315 128, 365 140, 378 175 C 382 188, 365 198, 340 194 C 300 188, 255 195, 225 215 C 205 228, 175 235, 145 195 Z" fill="url(#dinoGrad)" stroke="#14532D" stroke-width="8" stroke-linejoin="round" />
-
-
-    <ellipse cx="348" cy="155" rx="6" ry="9" transform="rotate(-20 348 155)" fill="#14532D" />
-
-
-    <circle cx="242" cy="162" r="24" fill="#FFFFFF" stroke="#14532D" stroke-width="7" />
-    <circle cx="248" cy="162" r="11" fill="#0F172A" />
-    <circle cx="252" cy="157" r="4" fill="#FFFFFF" />
-
-    <path d="M 215 135 L 268 146" stroke="#14532D" stroke-width="9" stroke-linecap="round" />
-
-
-    <path d="M 185 375 L 235 375 L 245 395" fill="none" stroke="url(#dinoGrad)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
-    <path d="M 185 375 L 235 375 L 245 395" fill="none" stroke="#14532D" stroke-width="22" stroke-linecap="round" stroke-linejoin="round" style="mix-blend-mode: multiply; opacity: 0.2;" />
-    <path d="M 185 375 L 235 375 L 245 395" fill="none" stroke="#4ADE80" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
-
-    <path d="M 245 395 L 258 390 M 245 395 L 254 407" stroke="#FEF08A" stroke-width="6" stroke-linecap="round" />
-
-
-    <g transform="rotate(-14 210 115)">
-
-      <path d="M 215 62 C 218 45, 232 42, 236 52" fill="none" stroke="#991B1B" stroke-width="8" stroke-linecap="round" />
-
-      <path d="M 125 110 C 115 70, 175 55, 225 60 C 275 65, 315 85, 300 115 C 288 135, 135 135, 125 110 Z" fill="url(#beretGrad)" stroke="#7F1D1D" stroke-width="8" stroke-linejoin="round" />
-
-      <path d="M 145 118 C 185 128, 245 128, 282 116" fill="none" stroke="#991B1B" stroke-width="10" stroke-linecap="round" />
-
-      <path d="M 155 82 C 175 72, 205 70, 225 74" fill="none" stroke="#FCA5A5" stroke-width="6" stroke-linecap="round" />
+    <g transform="rotate(-15 210 100)">
+      <path d="M 215 52 C 218 35, 232 32, 236 42" fill="none" stroke="#7F1D1D" stroke-width="8" stroke-linecap="round" />
+      <path d="M 115 100 C 105 60, 165 40, 225 45 C 285 50, 325 70, 310 105 C 295 125, 130 125, 115 100 Z" fill="url(#beretGrad)" stroke="#450A0A" stroke-width="9" stroke-linejoin="round" />
+      <path d="M 135 110 C 175 120, 245 120, 285 108" fill="none" stroke="#7F1D1D" stroke-width="10" stroke-linecap="round" />
+      <path d="M 145 72 C 165 62, 195 60, 215 64" fill="none" stroke="#FECACA" stroke-width="7" stroke-linecap="round" />
     </g>
 
+    <g transform="translate(190, 335)">
+      <path d="M 10 70 C -30 20, 50 -30, 130 -10 C 200 10, 210 70, 180 110 C 145 150, 45 140, 10 70 Z" fill="url(#paletteGrad)" stroke="#451A03" stroke-width="10" stroke-linejoin="round" />
+      <ellipse cx="60" cy="55" rx="14" ry="10" transform="rotate(-20 60 55)" fill="#450A0A" opacity="0.3" />
+      <ellipse cx="60" cy="55" rx="14" ry="10" transform="rotate(-20 60 55)" fill="none" stroke="#451A03" stroke-width="6" />
+      <circle cx="110" cy="20" r="14" fill="#EF4444" stroke="#7F1D1D" stroke-width="4" />
+      <circle cx="150" cy="40" r="14" fill="#3B82F6" stroke="#1D4ED8" stroke-width="4" />
+      <circle cx="160" cy="80" r="14" fill="#FBBF24" stroke="#B45309" stroke-width="4" />
+      <circle cx="115" cy="105" r="13" fill="#10B981" stroke="#065F46" stroke-width="4" />
+    </g>
+
+    <g transform="translate(110, 290) rotate(10)">
+      <path d="M 40 180 L 110 -5" stroke="#78350F" stroke-width="14" stroke-linecap="round" />
+      <path d="M 110 -5 L 125 -45" stroke="#94A3B8" stroke-width="20" stroke-linecap="round" />
+      <path d="M 108 -5 L 123 -45" stroke="#E2E8F0" stroke-width="8" stroke-linecap="round" />
+      <path d="M 125 -45 C 130 -65, 145 -75, 155 -95 C 160 -105, 140 -85, 135 -65 Z" fill="#3B82F6" stroke="#1D4ED8" stroke-width="6" stroke-linejoin="round" />
+      <path d="M 130 -50 C 135 -75, 145 -90, 155 -95 C 145 -70, 128 -55, 118 -45 Z" fill="#60A5FA" />
+      <circle cx="165" cy="-105" r="5" fill="#3B82F6" />
+    </g>
+
+    <path d="M 150 370 L 175 350 L 185 365" fill="none" stroke="url(#dinoSkin)" stroke-width="18" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M 150 370 L 175 350 L 185 365" fill="none" stroke="#064E3B" stroke-width="14" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="185" cy="365" r="6" fill="#FDE047" stroke="#064E3B" stroke-width="4" />
+    <circle cx="172" cy="370" r="6" fill="#FDE047" stroke="#064E3B" stroke-width="4" />
   </g>
 </svg>
