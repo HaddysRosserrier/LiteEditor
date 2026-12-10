@@ -24,10 +24,11 @@ public static class CanvasFile
     // hidden layers and mask layers, version 6 pixels changed with the smudge and clone brush, and
     // version 7 thought and shout bubbles, dashed outlines and curved tails, and version 8 mirrored
     // photos and drawings and outlined or shadowed text, and version 9 shout boxes and bent or
-    // gradient text.
+    // gradient text, and version 10 pen lines, brush strokes and filled areas that blend from one
+    // colour to another.
     // Each canvas is written as the lowest version that can hold it, so that older copies can open as
     // much as possible.
-    private const int CurrentVersion = 9;
+    private const int CurrentVersion = 10;
     private const string LayoutEntry = "canvas.json";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -69,11 +70,14 @@ public static class CanvasFile
         bool? Hidden = null, bool? Mask = null, bool? MirroredX = null, bool? MirroredY = null);
 
     /// <param name="Points">x and y of each point, one after the other.</param>
-    private sealed record StrokeEntry(string Color, double Width, double[] Points);
+    /// <param name="Color2">The colour the line blends to by its end, if it has one.</param>
+    private sealed record StrokeEntry(string Color, double Width, double[] Points, string? Color2 = null);
 
     /// <param name="Patch">True for brushed pixels: then Mask is a colour image and Color is not used.</param>
+    /// <param name="Color2">For a gradient, the colour it ends in.</param>
+    /// <param name="GradientLine">For a gradient, x and y of where it starts and ends.</param>
     private sealed record FillEntry(string Color, string Mask, int MaskWidth, int MaskHeight, double X, double Y, double Width, double Height,
-        bool? Patch = null);
+        bool? Patch = null, string? Color2 = null, double[]? GradientLine = null);
 
     private sealed record Crop(int X, int Y, int Width, int Height);
 
@@ -121,11 +125,12 @@ public static class CanvasFile
         var drawings = state.Layers.OfType<DrawingLayer>().Select(d => new DrawingEntry(
             state.Layers.IndexOf(d), d.Name, d.Center.X, d.Center.Y, d.Size.Width, d.Size.Height, d.Rotation,
             d.Origin.X, d.Origin.Y, d.BaseSize.Width, d.BaseSize.Height,
-            [.. d.Strokes.Select(s => new StrokeEntry(s.Color.ToString(), s.Width, [.. s.Points.SelectMany(p => new[] { p.X, p.Y })]))],
+            [.. d.Strokes.Select(s => new StrokeEntry(s.Color.ToString(), s.Width, [.. s.Points.SelectMany(p => new[] { p.X, p.Y })], s.Color2?.ToString()))],
             [.. d.Fills.Select(f => f switch
             {
                 AreaFill fill => new FillEntry(fill.Color.ToString(), AddMask(fill.Mask), fill.Mask.Width, fill.Mask.Height,
-                    f.Area.X, f.Area.Y, f.Area.Width, f.Area.Height),
+                    f.Area.X, f.Area.Y, f.Area.Width, f.Area.Height, null, fill.Gradient?.Color.ToString(),
+                    fill.Gradient is { } g ? [g.From.X, g.From.Y, g.To.X, g.To.Y] : null),
                 ImagePatch patch => new FillEntry("#00000000", AddPatch(patch), patch.PixelWidth, patch.PixelHeight,
                     f.Area.X, f.Area.Y, f.Area.Width, f.Area.Height, true),
                 _ => throw new NotSupportedException(),
@@ -148,7 +153,8 @@ public static class CanvasFile
             photos.Add(new PhotoEntry(l.Name, file, l.Center.X, l.Center.Y, l.Size.Width, l.Size.Height, l.Rotation, crop, mask, paints, HiddenEntry(l), l.MirroredX ? true : null, l.MirroredY ? true : null));
         }
 
-        var version = state.Layers.Any(l => l is BoxLayer { Shape: BoxShape.ShoutBox } or BoxLayer { TextGradient: true }
+        var version = state.Layers.Any(l => l is DrawingLayer d && (d.Strokes.Any(s => s.Color2 != null) || d.Fills.Any(f => f is AreaFill { Gradient: not null }))) ? 10
+            : state.Layers.Any(l => l is BoxLayer { Shape: BoxShape.ShoutBox } or BoxLayer { TextGradient: true }
                 || l is BoxLayer b && b.Warp != TextWarp.None) ? 9
             : state.Layers.Any(l => l.IsMirrored || l is BoxLayer { TextOutlineWidth: > 0 } or BoxLayer { ShadowDistance: > 0 }) ? 8
             : state.Layers.Any(l => l is BoxLayer { Shape: BoxShape.Thought or BoxShape.Shout } or BoxLayer { Dashed: true } or BoxLayer { CurvedTail: true }) ? 7
@@ -299,7 +305,7 @@ public static class CanvasFile
     {
         if (!(d.Width > 0 && d.Height > 0 && d.BaseWidth > 0 && d.BaseHeight > 0)
             || d.Strokes.Any(s => !(s.Width > 0) || s.Points.Length < 2 || s.Points.Length % 2 != 0)
-            || d.Fills.Any(f => !(f.Width > 0 && f.Height > 0))
+            || d.Fills.Any(f => !(f.Width > 0 && f.Height > 0) || (f.Color2 == null) != (f.GradientLine == null) || f.GradientLine is { Length: not 4 })
             || (d.Strokes.Length + d.Fills.Length == 0 && d.Mask != true)) throw Damaged(); // only a mask layer can be empty
 
         return new DrawingLayer(d.Name, new Point(d.CenterX, d.CenterY), new Size(d.Width, d.Height), d.Rotation)
@@ -312,9 +318,11 @@ public static class CanvasFile
             BaseSize = new Size(d.BaseWidth, d.BaseHeight),
             Strokes = [.. d.Strokes.Select(s => new PenStroke(
                 [.. Enumerable.Range(0, s.Points.Length / 2).Select(i => new Point(s.Points[2 * i], s.Points[2 * i + 1]))],
-                ToColor(s.Color), s.Width))],
+                ToColor(s.Color), s.Width, s.Color2 == null ? null : ToColor(s.Color2)))],
             Fills = [.. d.Fills.Select(f => f.Patch == true ? (AreaItem)readPatch(f)
-                : new AreaFill(ToColor(f.Color), readMask(f.Mask, f.MaskWidth, f.MaskHeight), new Rect(f.X, f.Y, f.Width, f.Height)))],
+                : new AreaFill(ToColor(f.Color), readMask(f.Mask, f.MaskWidth, f.MaskHeight), new Rect(f.X, f.Y, f.Width, f.Height),
+                    f.Color2 == null || f.GradientLine is not { } line ? null
+                        : new FillGradient(ToColor(f.Color2), new Point(line[0], line[1]), new Point(line[2], line[3]))))],
         };
     }
 

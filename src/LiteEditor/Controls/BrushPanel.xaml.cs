@@ -20,6 +20,11 @@ public partial class BrushPanel : UserControl
             {
                 if (_tool != null && !_showing) _tool.Color = ColorBox.Color;
             });
+        DependencyPropertyDescriptor.FromProperty(ColorButton.ColorProperty, typeof(ColorButton))
+            .AddValueChanged(Color2Box, (_, _) =>
+            {
+                if (_tool != null && !_showing) _tool.Color2 = Color2Box.Color;
+            });
     }
 
     internal void Show(EditorSurface surface, BrushTool tool)
@@ -54,6 +59,9 @@ public partial class BrushPanel : UserControl
         CloneButton.IsChecked = tool.Mode == BrushMode.Clone;
         SprayButton.IsChecked = tool.Mode == BrushMode.Spray;
         ColorBox.Color = tool.Color; // it can also come from the canvas or the palette keys
+        Color2Box.Color = tool.Color2;
+        GradientBox.IsChecked = tool.Gradient;
+        Color2Box.IsEnabled = tool.Gradient;
         if (ToSize(SizeSlider.Value) != tool.Size) SizeSlider.Value = ToSlider(tool.Size);
         SizeText.Text = $"{tool.Size} px";
         FadeSlider.Value = Math.Round(tool.Fade * 100);
@@ -63,6 +71,7 @@ public partial class BrushPanel : UserControl
         _showing = false;
 
         ColorPanel.Visibility = tool.UsesColor ? Visibility.Visible : Visibility.Collapsed;
+        GradientPanel.Visibility = tool.Mode == BrushMode.Paint ? Visibility.Visible : Visibility.Collapsed;
         StrengthPanel.Visibility = tool.Mode is BrushMode.Smudge or BrushMode.Spray ? Visibility.Visible : Visibility.Collapsed;
         StrengthLabel.Text = tool.Mode == BrushMode.Spray ? "Density" : "Strength";
         StrengthSlider.ToolTip = tool.Mode == BrushMode.Spray ? "How thickly the specks come out" : "How far colours are carried along";
@@ -83,6 +92,12 @@ public partial class BrushPanel : UserControl
     private void Mode_Click(object sender, RoutedEventArgs e)
     {
         if (_tool != null) _tool.Mode = sender == SprayButton ? BrushMode.Spray : sender == CloneButton ? BrushMode.Clone : sender == SmudgeButton ? BrushMode.Smudge : BrushMode.Paint;
+        _surface?.Focus();
+    }
+
+    private void Gradient_Click(object sender, RoutedEventArgs e)
+    {
+        if (_tool != null) _tool.Gradient = GradientBox.IsChecked == true;
         _surface?.Focus();
     }
 

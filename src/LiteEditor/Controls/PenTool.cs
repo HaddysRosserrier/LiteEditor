@@ -19,6 +19,8 @@ public sealed class PenTool(CanvasDocument document) : EditorTool(document), ICo
     // Remembered until the app closes.
     private static Color _color = Colors.Black;
     private static double? _width;
+    private static bool _gradient;
+    private static Color _color2 = Colors.DeepSkyBlue;
 
     private List<Point>? _line;
     private bool _erasingNow;
@@ -36,6 +38,30 @@ public sealed class PenTool(CanvasDocument document) : EditorTool(document), ICo
             RaiseChanged();
         }
     }
+
+    /// <summary>If true, each line blends from <see cref="Color"/> where it starts to <see cref="Color2"/> where it ends.</summary>
+    public bool Gradient
+    {
+        get => _gradient;
+        set
+        {
+            _gradient = value;
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>The colour lines end in, with <see cref="Gradient"/>.</summary>
+    public Color Color2
+    {
+        get => _color2;
+        set
+        {
+            _color2 = value;
+            RaiseChanged();
+        }
+    }
+
+    private Color? EndColor => Gradient ? Color2 : null;
 
     /// <summary>Line width in canvas pixels. Until it is chosen, it suits the size of the canvas.</summary>
     public double Width
@@ -119,10 +145,10 @@ public sealed class PenTool(CanvasDocument document) : EditorTool(document), ICo
         if (Document.SelectedLayer is DrawingLayer drawing)
         {
             // Drawing on a hidden layer shows it again, or the line would vanish.
-            Document.Apply(Document.WithLayer(drawing.WithStroke(points, Color, Width) with { Hidden = false }));
+            Document.Apply(Document.WithLayer(drawing.WithStroke(points, Color, Width, EndColor) with { Hidden = false }));
             return;
         }
-        drawing = DrawingLayer.Create("Drawing", points, Color, Width);
+        drawing = DrawingLayer.Create("Drawing", points, Color, Width, EndColor);
         Document.Apply(Document.State with { Layers = Document.State.Layers.Add(drawing) });
         Document.Select(drawing);
     }
@@ -174,7 +200,7 @@ public sealed class PenTool(CanvasDocument document) : EditorTool(document), ICo
         var state = Document.State;
         dc.PushClip(new RectangleGeometry(new Rect(toScreen.Transform(new Point()), toScreen.Transform(new Point(state.Width, state.Height)))));
         dc.PushTransform(new MatrixTransform(toScreen));
-        dc.DrawGeometry(null, PenStroke.CreatePen(Color, Width), PenStroke.CreateGeometry(line));
+        dc.DrawDrawing(new PenStroke([.. line], Color, Width, EndColor).Drawing);
         dc.Pop();
         dc.Pop();
     }

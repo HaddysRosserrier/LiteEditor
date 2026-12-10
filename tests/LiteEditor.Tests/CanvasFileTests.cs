@@ -124,6 +124,51 @@ public class CanvasFileTests
         Assert.Contains("damaged", Assert.Throws<InvalidDataException>(() => CanvasFile.Load(WithLayout(json))).Message);
 
     [Fact]
+    public void Gradient_pen_lines_survive_saving_and_reopening()
+    {
+        var plain = DrawingLayer.Create("plain", [new Point(10, 10), new Point(40, 10)], Colors.Black, 4);
+        var blended = DrawingLayer.Create("blended", [new Point(10, 30), new Point(50, 40), new Point(90, 30)], Colors.Red, 6, Colors.Blue);
+        var state = new CanvasState(100, 60, Colors.White, [plain, blended]);
+
+        var reopened = CanvasFile.Load(Save(state));
+
+        var strokes = reopened.Layers.OfType<DrawingLayer>().Select(d => d.Strokes.Single()).ToArray();
+        Assert.Null(strokes[0].Color2);
+        Assert.Equal(Colors.Red, strokes[1].Color);
+        Assert.Equal(Colors.Blue, strokes[1].Color2);
+        using var zip = new ZipArchive(Save(state));
+        using var reader = new StreamReader(zip.GetEntry("canvas.json")!.Open());
+        Assert.Contains("\"version\": 10", reader.ReadToEnd());
+    }
+
+    [Fact]
+    public void A_gradient_line_starts_in_one_colour_and_ends_in_the_other()
+    {
+        var line = DrawingLayer.Create("d", [new Point(0, 10), new Point(200, 10)], Colors.Red, 10, Colors.Blue);
+        var pixels = Render(new CanvasState(200, 20, Colors.White, [line]));
+
+        var start = pixels[10 * 200 + 8];
+        var end = pixels[10 * 200 + 191];
+        Assert.True((start >> 16 & 0xFF) > 200 && (start & 0xFF) < 60, $"start {start:X8}");
+        Assert.True((end & 0xFF) > 200 && (end >> 16 & 0xFF) < 60, $"end {end:X8}");
+    }
+
+    private static uint[] Render(CanvasState state)
+    {
+        var visual = new DrawingVisual();
+        using (var dc = visual.RenderOpen())
+        {
+            dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, state.Width, state.Height));
+            foreach (var d in state.Layers.OfType<DrawingLayer>()) d.Draw(dc);
+        }
+        var bitmap = new System.Windows.Media.Imaging.RenderTargetBitmap(state.Width, state.Height, 96, 96, PixelFormats.Pbgra32);
+        bitmap.Render(visual);
+        var pixels = new uint[state.Width * state.Height];
+        bitmap.CopyPixels(pixels, state.Width * 4, 0);
+        return pixels;
+    }
+
+    [Fact]
     public void Files_from_a_newer_version_are_refused()
     {
         const string json = """{"version":99,"width":5,"height":5,"background":"#FFFFFFFF","verticalGuides":[],"horizontalGuides":[],"photos":[]}""";

@@ -107,6 +107,92 @@ public static class Bucket
         return null;
     }
 
+    /// <summary>
+    /// Fills the area under <paramref name="from"/> with colours that run from <paramref name="start"/>
+    /// there to <paramref name="end"/> at <paramref name="to"/>, as one undo step. An area closed in
+    /// by pen lines, or one filled before, gets the gradient in its own drawing. Anything else, such
+    /// as part of a photo, a box or the background, is filled on the selected mask layer, or on a new
+    /// one, so that nothing underneath changes. Returns something to tell the user, or null.
+    /// </summary>
+    public static async Task<string?> FillGradientAsync(CanvasDocument document, Point from, Point to, Color start, Color end, int tolerance)
+    {
+        var state = document.State;
+        if (!state.Bounds.Contains(from)) return null;
+        if (document.SelectedLayer is DrawingLayer { IsMask: true } mask)
+            return await GradientOnMaskAsync(document, mask, false, from, to, start, end, tolerance);
+
+        for (var i = state.Layers.Count - 1; i >= 0; i--)
+        {
+            if (state.Layers[i] is { Hidden: true } or DrawingLayer { IsMask: true }) continue;
+            var layer = state.Layers[i];
+            if (layer is DrawingLayer drawing)
+            {
+                if (drawing.FillAt(from) is { } filled && drawing.Fills[filled] is AreaFill)
+                {
+                    document.Apply(document.WithLayer(drawing.WithFillGradient(filled, start, end, from, to)));
+                    return null;
+                }
+                AreaFill? area;
+                try
+                {
+                    area = EnclosedArea.Find(drawing, from, start);
+                }
+                catch (OutOfMemoryException)
+                {
+                    return OutOfMemory;
+                }
+                if (area != null)
+                {
+                    document.Apply(document.WithLayer(drawing.WithFill(area.WithGradient(start, drawing.GradientBetween(end, from, to)))));
+                    return null;
+                }
+                continue; // not closed in: whatever is underneath
+            }
+            if (layer.Contains(from)) break;
+        }
+        return await GradientOnMaskAsync(document, document.NewMask(), true, from, to, start, end, tolerance);
+    }
+
+    private static async Task<string?> GradientOnMaskAsync(
+        CanvasDocument document, DrawingLayer mask, bool isNew, Point from, Point to, Color start, Color end, int tolerance)
+    {
+        if (!isNew && mask.FillAt(from) is { } filled && mask.Fills[filled] is AreaFill)
+        {
+            document.Apply(document.WithLayer(mask.WithFillGradient(filled, start, end, from, to) with { Hidden = false }));
+            return null;
+        }
+
+        var state = document.State;
+        AreaFill? area;
+        try
+        {
+            area = isNew ? null : EnclosedArea.Find(mask, from, start);
+            if (area == null)
+            {
+                var below = state with { Layers = (isNew ? state.Layers : state.Layers.GetRange(0, state.Layers.IndexOf(mask))).RemoveAll(l => l.Hidden) };
+                await CanvasRenderer.RunInBackground(() => area = MaskArea.Find(mask, below, from, start, tolerance));
+            }
+        }
+        catch (OutOfMemoryException)
+        {
+            return OutOfMemory;
+        }
+        if (area == null) return null;
+
+        var gradient = area.WithGradient(start, mask.GradientBetween(end, from, to));
+        if (isNew)
+        {
+            var added = mask.WithFill(gradient);
+            document.Apply(document.State with { Layers = document.State.Layers.Add(added) });
+            document.Select(added);
+        }
+        else if (document.State.Layers.Find(l => l.Id == mask.Id) is DrawingLayer now)
+        {
+            document.Apply(document.WithLayer(now.WithFill(gradient) with { Hidden = false }));
+        }
+        return null;
+    }
+
     private static async Task<string?> PaintAsync(CanvasDocument document, PhotoLayer photo, Point point, Color color, int tolerance)
     {
         var m = photo.PixelsToCanvas;

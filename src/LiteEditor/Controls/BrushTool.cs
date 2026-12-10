@@ -29,6 +29,14 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     private static double _strength = 0.6;
     private static double _fade = 0.5;
     private static Color _color = Colors.Black;
+    private static bool _gradient;
+    private static Color _color2 = Colors.DeepSkyBlue;
+
+    // For painting a gradient: how far along the stroke each painted pixel's nearest pass was, the
+    // pixels painted so far, and how long the stroke is.
+    private float[] _along = [];
+    private readonly List<int> _painted = [];
+    private double _travelled;
 
     private BrushMode _mode = mode;
     private Work? _work;
@@ -108,6 +116,30 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         }
     }
 
+    /// <summary>If true, each painted stroke blends from <see cref="Color"/> where it starts to <see cref="Color2"/> where it ends.</summary>
+    public bool Gradient
+    {
+        get => _gradient;
+        set
+        {
+            _gradient = value;
+            RaiseChanged();
+        }
+    }
+
+    /// <summary>The colour painted strokes end in, with <see cref="Gradient"/>.</summary>
+    public Color Color2
+    {
+        get => _color2;
+        set
+        {
+            _color2 = value;
+            RaiseChanged();
+        }
+    }
+
+    private bool PaintsGradient => Mode == BrushMode.Paint && Gradient && Color2 != Color;
+
     public bool UsesColor => Mode is BrushMode.Paint or BrushMode.Spray;
 
     public bool HasSource => _source != null;
@@ -157,6 +189,9 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         _carriedSide = 0;
         _stroking = true;
         _lastDab = canvas.CanvasToPixels.Transform(p);
+        _painted.Clear();
+        _travelled = 0;
+        if (_along.Length != canvas.Pixels.Length) _along = new float[canvas.Pixels.Length];
         if (Mode == BrushMode.Paint) PaintAlong(canvas, _lastDab, _lastDab);
         else if (Mode == BrushMode.Spray) StartSpraying(canvas);
         else Dab(canvas, _lastDab);
@@ -213,7 +248,10 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         _dirty = Int32Rect.Empty;
         if (dirty.IsEmpty) return;
 
-        var patch = cancelled ? null : MakePatch(canvas, dirty, UsesColor ? Color : null);
+        if (PaintsGradient && !cancelled) BlendGradient(canvas);
+        Func<int, Color>? paint = !UsesColor ? null : PaintsGradient ? GradientAt : _ => Color;
+        var patch = cancelled ? null : MakePatch(canvas, dirty, paint);
+        _painted.Clear();
         for (var y = dirty.Y; y < dirty.Y + dirty.Height; y++)
         {
             var row = y * canvas.Width + dirty.X;
@@ -380,6 +418,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         var fade = Fade;
         var line = to - from;
         var length2 = line.LengthSquared;
+        var gradient = PaintsGradient;
         for (var y = top; y <= bottom; y++)
             for (var x = left; x <= right; x++)
             {
@@ -390,17 +429,45 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
                 var i = y * canvas.Width + x;
                 var cover = (byte)Math.Round(Weight(distance, fade, r) * 255);
                 if (cover <= canvas.Cover[i]) continue;
+                if (gradient)
+                {
+                    // Shown in the first colour for now, and blended when the stroke ends.
+                    if (canvas.Cover[i] == 0) _painted.Add(i);
+                    _along[i] = (float)(_travelled + t * Math.Sqrt(length2));
+                }
                 canvas.Cover[i] = cover;
                 Unpack(canvas.Before[i], d);
                 var a = cover / 255f * opacity;
                 for (var ch = 0; ch < 4; ch++) d[ch] += (paint[ch] - d[ch]) * a;
                 canvas.Pixels[i] = Pack(d);
             }
+        _travelled += Math.Sqrt(length2);
 
         var area = new Int32Rect(left, top, right - left + 1, bottom - top + 1);
         _dirty = Union(_dirty, area);
         _shown = Union(_shown, area);
     }
+
+    /// <summary>
+    /// Blends a finished gradient stroke from the first colour to the second, now that its length is known.
+    /// </summary>
+    private void BlendGradient(Work canvas)
+    {
+        Span<float> c = stackalloc float[4], d = stackalloc float[4];
+        foreach (var i in _painted)
+        {
+            var color = GradientAt(i);
+            (c[0], c[1], c[2], c[3]) = (color.B, color.G, color.R, 255);
+            Unpack(canvas.Before[i], d);
+            var a = canvas.Cover[i] / 255f * color.A / 255f;
+            for (var ch = 0; ch < 4; ch++) d[ch] += (c[ch] - d[ch]) * a;
+            canvas.Pixels[i] = Pack(d);
+        }
+        _shown = Union(_shown, _dirty);
+        Show(canvas);
+    }
+
+    private Color GradientAt(int pixel) => PenStroke.Blend(Color, Color2, _travelled == 0 ? 0 : Math.Clamp(_along[pixel] / _travelled, 0, 1));
 
     private void StartSpraying(Work canvas)
     {
@@ -472,7 +539,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     /// old ones. Its edge fades out as far as the colours allow, so it blends in. Paint is kept as
     /// the paint alone, so it stays the same whatever is underneath. Null if nothing changed.
     /// </summary>
-    private static ImagePatch? MakePatch(Work canvas, Int32Rect dirty, Color? paint)
+    private static ImagePatch? MakePatch(Work canvas, Int32Rect dirty, Func<int, Color>? paint)
     {
         var patch = new uint[dirty.Width * dirty.Height];
         var changed = false;
@@ -482,8 +549,9 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
             {
                 var i = (dirty.Y + y) * canvas.Width + dirty.X + x;
                 if (canvas.Cover[i] == 0) continue;
-                if (paint is { } c)
+                if (paint != null)
                 {
+                    var c = paint(i);
                     var a = canvas.Cover[i] / 255f * c.A / 255f;
                     if (a <= 0) continue;
                     changed = true;

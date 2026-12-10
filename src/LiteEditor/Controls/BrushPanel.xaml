@@ -25,6 +25,12 @@
             <TextBlock Style="{StaticResource FieldLabel}" Text="Colour" Margin="0,14,0,3" />
             <controls:ColorButton x:Name="ColorBox" Committed="Color_Committed" AutomationProperties.Name="Brush colour" />
             <controls:PaletteStrip Color="{Binding Color, ElementName=ColorBox}" Picker="{x:Reference ColorBox}" Margin="0,8,0,0" Picked="Palette_Picked" />
+            <DockPanel x:Name="GradientPanel" Margin="0,10,0,0">
+                <CheckBox x:Name="GradientBox" Content="Gradient to" Click="Gradient_Click" VerticalAlignment="Center"
+                          ToolTip="Each stroke blends from the colour above where it starts to this colour where it ends" />
+                <controls:ColorButton x:Name="Color2Box" Committed="Color_Committed" Margin="10,0,0,0"
+                                      AutomationProperties.Name="Brush gradient end colour" />
+            </DockPanel>
         </StackPanel>
 
         <DockPanel Margin="0,14,0,0">

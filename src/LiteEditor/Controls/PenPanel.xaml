@@ -22,6 +22,12 @@
         <TextBlock Style="{StaticResource FieldLabel}" Text="Colour" Margin="0,14,0,3" />
         <controls:ColorButton x:Name="ColorBox" Committed="Color_Committed" AutomationProperties.Name="Pen colour" />
         <controls:PaletteStrip Color="{Binding Color, ElementName=ColorBox}" Picker="{x:Reference ColorBox}" Margin="0,8,0,0" Picked="Palette_Picked" />
+        <DockPanel Margin="0,10,0,0">
+            <CheckBox x:Name="GradientBox" Content="Gradient to" Click="Gradient_Click" VerticalAlignment="Center"
+                      ToolTip="Each line blends from the colour above where it starts to this colour where it ends" />
+            <controls:ColorButton x:Name="Color2Box" Committed="Color_Committed" Margin="10,0,0,0"
+                                  AutomationProperties.Name="Pen gradient end colour" />
+        </DockPanel>
         <DockPanel Margin="0,14,0,0">
             <TextBlock x:Name="SizeText" DockPanel.Dock="Right" />
             <TextBlock Text="Size" />

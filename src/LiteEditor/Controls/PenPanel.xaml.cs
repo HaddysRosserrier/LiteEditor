@@ -19,6 +19,11 @@ public partial class PenPanel : UserControl
             {
                 if (_tool != null && !_showing) _tool.Color = ColorBox.Color;
             });
+        DependencyPropertyDescriptor.FromProperty(ColorButton.ColorProperty, typeof(ColorButton))
+            .AddValueChanged(Color2Box, (_, _) =>
+            {
+                if (_tool != null && !_showing) _tool.Color2 = Color2Box.Color;
+            });
     }
 
     internal void Show(EditorSurface surface, PenTool tool)
@@ -46,6 +51,9 @@ public partial class PenPanel : UserControl
         if (_tool is not { } tool) return;
         _showing = true;
         ColorBox.Color = tool.Color;
+        Color2Box.Color = tool.Color2;
+        GradientBox.IsChecked = tool.Gradient;
+        Color2Box.IsEnabled = tool.Gradient;
         if (ToWidth(SizeSlider.Value) != tool.Width) SizeSlider.Value = ToSlider(tool.Width);
         SizeText.Text = $"{tool.Width} px";
         DrawButton.IsChecked = !tool.Erasing;
@@ -61,6 +69,12 @@ public partial class PenPanel : UserControl
     private void Mode_Click(object sender, RoutedEventArgs e)
     {
         if (_tool != null) _tool.Erasing = sender == EraseButton;
+        _surface?.Focus();
+    }
+
+    private void Gradient_Click(object sender, RoutedEventArgs e)
+    {
+        if (_tool != null) _tool.Gradient = GradientBox.IsChecked == true;
         _surface?.Focus();
     }
 

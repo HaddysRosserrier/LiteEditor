@@ -269,6 +269,62 @@ public class BrushTests
     }
 
     [Fact]
+    public void A_gradient_stroke_runs_from_the_first_colour_to_the_second()
+    {
+        var document = CanvasDocument.FromPhoto(new LoadedPhoto("w", FromPixels(Enumerable.Repeat(0xFFFFFFFFu, 200 * 100).ToArray(), 200, 100)));
+        var tool = new BrushTool(document, BrushMode.Paint) { Size = 16, Fade = 0, Color = Colors.Red, Color2 = Colors.Blue, Gradient = true };
+        try
+        {
+            Stroke(tool, new(20, 50), new(60, 50), new(100, 50), new(140, 50), new(180, 50));
+        }
+        finally
+        {
+            tool.Gradient = false;
+            tool.Color = Colors.Black;
+        }
+
+        uint start = PixelAt(document.State, 22, 50), middle = PixelAt(document.State, 100, 50), end = PixelAt(document.State, 178, 50);
+        Assert.True((start >> 16 & 255) > 220 && (start & 255) < 30, $"start {start:X8}");
+        Assert.True((end & 255) > 220 && (end >> 16 & 255) < 30, $"end {end:X8}");
+        Assert.True((middle >> 16 & 255) is > 90 and < 170 && (middle & 255) is > 90 and < 170, $"middle {middle:X8}");
+        Assert.Equal(0xFFFFFFFF, PixelAt(document.State, 100, 80));
+    }
+
+    [Fact]
+    public void A_gradient_fill_on_the_background_goes_on_a_new_mask_in_the_dragged_direction()
+    {
+        var document = CanvasDocument.FromPhoto(new LoadedPhoto("w", FromPixels(Enumerable.Repeat(0xFFFFFFFFu, 200 * 100).ToArray(), 200, 100)));
+        var photo = document.State.Layers[0];
+
+        Assert.Null(Bucket.FillGradientAsync(document, new Point(0, 50), new Point(200, 50), Colors.Red, Colors.Blue, 10).Result);
+
+        Assert.Same(photo, document.State.Layers[0]);
+        var fill = Assert.IsType<AreaFill>(Assert.Single(Mask(document).Fills));
+        Assert.NotNull(fill.Gradient);
+        uint left = PixelAt(document.State, 2, 50), right = PixelAt(document.State, 197, 50), top = PixelAt(document.State, 100, 2);
+        Assert.True((left >> 16 & 255) > 240 && (left & 255) < 15, $"left {left:X8}");
+        Assert.True((right & 255) > 240 && (right >> 16 & 255) < 15, $"right {right:X8}");
+        Assert.Equal(top, PixelAt(document.State, 100, 97)); // the same all the way across the drag
+
+        // Dragging again on the filled area turns the gradient around, in the same fill.
+        Assert.Null(Bucket.FillGradientAsync(document, new Point(100, 0), new Point(100, 100), Colors.Green, Colors.Yellow, 10).Result);
+        Assert.Single(Mask(document).Fills);
+        Assert.NotEqual(PixelAt(document.State, 100, 2), PixelAt(document.State, 100, 97));
+
+        var reopened = CanvasFile.Load(SaveToStream(document.State));
+        var again = Assert.IsType<AreaFill>(Assert.Single(reopened.Layers.OfType<DrawingLayer>().Single().Fills));
+        Assert.Equal(Assert.IsType<AreaFill>(Mask(document).Fills[0]).Gradient, again.Gradient);
+    }
+
+    private static MemoryStream SaveToStream(CanvasState state)
+    {
+        var stream = new MemoryStream();
+        CanvasFile.Save(state, stream);
+        stream.Position = 0;
+        return stream;
+    }
+
+    [Fact]
     public void A_cancelled_stroke_changes_nothing()
     {
         var document = RedAndBlue();

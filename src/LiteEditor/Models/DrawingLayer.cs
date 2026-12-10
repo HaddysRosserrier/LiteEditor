@@ -7,18 +7,93 @@ using LiteEditor.Imaging;
 
 namespace LiteEditor.Models;
 
-/// <summary>A line drawn with the pen, in the coordinates of the drawing it belongs to.</summary>
-public sealed record PenStroke(Point[] Points, Color Color, double Width)
+/// <summary>
+/// A line drawn with the pen, in the coordinates of the drawing it belongs to. With <paramref name="Color2"/>,
+/// its colour blends from <paramref name="Color"/> where it starts to Color2 where it ends, along its path.
+/// </summary>
+public sealed record PenStroke(Point[] Points, Color Color, double Width, Color? Color2 = null)
 {
     // Built once per line, not on every redraw. Keyed by the line itself, which never changes.
-    private static readonly ConditionalWeakTable<PenStroke, GeometryDrawing> Drawings = [];
+    private static readonly ConditionalWeakTable<PenStroke, Drawing> Drawings = [];
 
-    public GeometryDrawing Drawing => Drawings.GetValue(this, s =>
+    public Drawing Drawing => Drawings.GetValue(this, s =>
     {
-        var drawing = new GeometryDrawing(null, CreatePen(s.Color, s.Width), CreateGeometry(s.Points));
+        Drawing drawing = s.Color2 is { } end && end != s.Color && s.Points.Length > 1
+            ? CreateGradient(s.Points, s.Color, end, s.Width)
+            : new GeometryDrawing(null, CreatePen(s.Color, s.Width), CreateGeometry(s.Points));
         drawing.Freeze();
         return drawing;
     });
+
+    /// <summary>
+    /// The line cut into short pieces along its course, each in the colour for how far along it is.
+    /// The pieces are drawn opaque and the whole made see-through at once, so that where they
+    /// overlap at their round ends it does not show.
+    /// </summary>
+    private static DrawingGroup CreateGradient(Point[] points, Color start, Color end, double width)
+    {
+        var course = Course(points, Math.Max(width / 4, 0.25));
+
+        var along = new double[course.Count];
+        for (var i = 1; i < course.Count; i++) along[i] = along[i - 1] + (course[i] - course[i - 1]).Length;
+        var total = along[^1];
+
+        var group = new DrawingGroup { Opacity = (start.A + end.A) / 2.0 / 255 };
+        using (var dc = group.Open())
+        {
+            // Pieces about a third of the width long: short enough that the colour changes smoothly.
+            var step = Math.Max(width / 3, 0.5);
+            var from = 0;
+            while (from < course.Count - 1)
+            {
+                var to = from + 1;
+                while (to < course.Count - 1 && along[to] - along[from] < step) to++;
+                var t = total == 0 ? 0 : (along[from] + along[to]) / 2 / total;
+                var color = Blend(start, end, t);
+                color.A = 255;
+                var piece = new StreamGeometry();
+                using (var c = piece.Open())
+                {
+                    c.BeginFigure(course[from], false, false);
+                    for (var i = from + 1; i <= to; i++) c.LineTo(course[i], true, true);
+                }
+                piece.Freeze();
+                dc.DrawGeometry(null, CreatePen(color, width), piece);
+                from = to;
+            }
+        }
+        return group;
+    }
+
+    /// <summary>Points close together along the same curve <see cref="CreateGeometry"/> makes.</summary>
+    internal static List<Point> Course(IReadOnlyList<Point> points, double spacing)
+    {
+        var course = new List<Point> { points[0] };
+        void Bend(Point from, Point control, Point to)
+        {
+            var steps = Math.Clamp((int)Math.Ceiling(((control - from).Length + (to - control).Length) / spacing), 1, 1000);
+            for (var i = 1; i <= steps; i++)
+            {
+                var t = (double)i / steps;
+                course.Add(new Point(
+                    (1 - t) * (1 - t) * from.X + 2 * (1 - t) * t * control.X + t * t * to.X,
+                    (1 - t) * (1 - t) * from.Y + 2 * (1 - t) * t * control.Y + t * t * to.Y));
+            }
+        }
+        var at = points[0];
+        for (var i = 1; i < points.Count - 1; i++)
+        {
+            var next = points[i] + (points[i + 1] - points[i]) / 2;
+            Bend(at, points[i], next);
+            at = next;
+        }
+        Bend(at, at + (points[^1] - at) / 2, points[^1]);
+        return course;
+    }
+
+    public static Color Blend(Color a, Color b, double t) => Color.FromArgb(
+        (byte)Math.Round(a.A + (b.A - a.A) * t), (byte)Math.Round(a.R + (b.R - a.R) * t),
+        (byte)Math.Round(a.G + (b.G - a.G) * t), (byte)Math.Round(a.B + (b.B - a.B) * t));
 
     public Rect Bounds
     {
@@ -143,16 +218,23 @@ public abstract class AreaItem(Rect area)
     protected abstract BitmapSource CreateImage();
 }
 
-/// <summary>An area of a drawing filled with colour: a mask placed on a rectangle.</summary>
-public sealed class AreaFill(Color color, PhotoMask mask, Rect area) : AreaItem(area)
+/// <summary>
+/// An area of a drawing filled with colour: a mask placed on a rectangle. With a <see cref="Gradient"/>,
+/// the colour runs from <see cref="Color"/> to the gradient's end colour along a line.
+/// </summary>
+public sealed class AreaFill(Color color, PhotoMask mask, Rect area, FillGradient? gradient = null) : AreaItem(area)
 {
     public Color Color { get; } = color;
     public PhotoMask Mask { get; } = mask;
+    public FillGradient? Gradient { get; } = gradient;
 
     public override int PixelWidth => Mask.Width;
     public override int PixelHeight => Mask.Height;
 
+    /// <summary>One colour all over, without a gradient.</summary>
     public AreaFill WithColor(Color color) => new(color, Mask, Area);
+
+    public AreaFill WithGradient(Color start, FillGradient gradient) => new(start, Mask, Area, gradient);
 
     protected override byte[] CreateAlpha() => Mask.ToAlpha();
 
@@ -160,15 +242,33 @@ public sealed class AreaFill(Color color, PhotoMask mask, Rect area) : AreaItem(
     {
         var alpha = Mask.ToAlpha();
         var pixels = new uint[alpha.Length];
+        var (w, h) = (Mask.Width, Mask.Height);
+        var direction = Gradient is { } g ? g.To - g.From : new Vector();
+        var length2 = direction.LengthSquared;
         for (var i = 0; i < alpha.Length; i++)
         {
-            var a = (uint)(alpha[i] * Color.A + 127) / 255;
+            if (alpha[i] == 0) continue;
+            var c = Color;
+            if (Gradient is { } gradient)
+            {
+                // Where the middle of the pixel lies along the gradient's line, in drawing coordinates.
+                var p = new Point(Area.X + (i % w + 0.5) / w * Area.Width, Area.Y + (i / w + 0.5) / h * Area.Height);
+                var t = length2 == 0 ? 0 : Math.Clamp((p - gradient.From) * direction / length2, 0, 1);
+                c = PenStroke.Blend(Color, gradient.Color, t);
+            }
+            var a = (uint)(alpha[i] * c.A + 127) / 255;
             if (a == 0) continue;
-            pixels[i] = a << 24 | (Color.R * a + 127) / 255 << 16 | (Color.G * a + 127) / 255 << 8 | (Color.B * a + 127) / 255;
+            pixels[i] = a << 24 | (c.R * a + 127) / 255 << 16 | (c.G * a + 127) / 255 << 8 | (c.B * a + 127) / 255;
         }
-        return BitmapSource.Create(Mask.Width, Mask.Height, 96, 96, PixelFormats.Pbgra32, null, pixels, Mask.Width * 4);
+        return BitmapSource.Create(w, h, 96, 96, PixelFormats.Pbgra32, null, pixels, w * 4);
     }
 }
+
+/// <summary>
+/// A fill's colour changing along a line: the fill's own colour up to <paramref name="From"/>, this
+/// colour from <paramref name="To"/> on, and a blend between. In drawing coordinates.
+/// </summary>
+public sealed record FillGradient(Color Color, Point From, Point To);
 
 /// <summary>Pixels changed by a stroke of the smudge or clone brush, stored as PNG.</summary>
 public sealed class ImagePatch : AreaItem
@@ -251,8 +351,8 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
     }
 
     /// <summary>A new drawing holding one line.</summary>
-    public static DrawingLayer Create(string name, IEnumerable<Point> canvasPoints, Color color, double width) =>
-        new DrawingLayer(name, new Point(), new Size(1, 1)).WithStroke(canvasPoints, color, width);
+    public static DrawingLayer Create(string name, IEnumerable<Point> canvasPoints, Color color, double width, Color? color2 = null) =>
+        new DrawingLayer(name, new Point(), new Size(1, 1)).WithStroke(canvasPoints, color, width, color2);
 
     /// <summary>An empty mask layer over a canvas of the given size, where drawing and canvas coordinates are the same.</summary>
     public static DrawingLayer CreateMask(string name, int canvasWidth, int canvasHeight)
@@ -262,13 +362,14 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
         return new DrawingLayer(name, middle, size) { IsMask = true, Origin = middle, BaseSize = size };
     }
 
-    public DrawingLayer WithStroke(IEnumerable<Point> canvasPoints, Color color, double canvasWidth)
+    /// <param name="color2">If given, the colour the line blends to by its end.</param>
+    public DrawingLayer WithStroke(IEnumerable<Point> canvasPoints, Color color, double canvasWidth, Color? color2 = null)
     {
         var m = DrawingToCanvas;
         m.Invert();
         // Rounded so that saving and reopening gives exactly the same drawing.
         var points = canvasPoints.Select(p => m.Transform(p)).Select(p => new Point(Math.Round(p.X, 2), Math.Round(p.Y, 2))).ToArray();
-        return Rebuilt(Strokes.Add(new PenStroke(points, color, Math.Round(canvasWidth / Scale, 3))), Fills)!;
+        return Rebuilt(Strokes.Add(new PenStroke(points, color, Math.Round(canvasWidth / Scale, 3), color2)), Fills)!;
     }
 
     public DrawingLayer WithFill(AreaItem fill) => this with { Fills = Fills.Add(fill) };
@@ -279,6 +380,19 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
     /// <summary>Changes the colour of a filled area. Brushed pixels have no one colour, so they stay as they are.</summary>
     public DrawingLayer WithFillColor(int index, Color color) =>
         Fills[index] is AreaFill fill ? this with { Fills = Fills.SetItem(index, fill.WithColor(color)) } : this;
+
+    /// <summary>Gives a filled area a gradient running between two canvas points.</summary>
+    public DrawingLayer WithFillGradient(int index, Color start, Color end, Point canvasFrom, Point canvasTo) =>
+        Fills[index] is AreaFill fill
+            ? this with { Fills = Fills.SetItem(index, fill.WithGradient(start, GradientBetween(end, canvasFrom, canvasTo))) }
+            : this;
+
+    /// <summary>A gradient between two canvas points, in this drawing's coordinates.</summary>
+    public FillGradient GradientBetween(Color end, Point canvasFrom, Point canvasTo)
+    {
+        static Point Round(Point p) => new(Math.Round(p.X, 2), Math.Round(p.Y, 2));
+        return new FillGradient(end, Round(ToDrawing(canvasFrom)), Round(ToDrawing(canvasTo)));
+    }
 
     /// <summary>
     /// Removes the lines within reach of a point and the fill under it. Returns null if nothing is

@@ -4,12 +4,18 @@
              xmlns:controls="clr-namespace:LiteEditor.Controls">
     <StackPanel Margin="16">
         <TextBlock Style="{StaticResource Heading}" Text="Fill bucket" />
-        <TextBlock Style="{StaticResource Muted}"
+        <TextBlock x:Name="IntroText" Style="{StaticResource Muted}"
                    Text="Click to fill: the background, a box, a pen line, a shape closed in by pen lines, or an area of similar colour in a photo. Alt-click, or I, takes a colour from the canvas." />
 
         <TextBlock Style="{StaticResource FieldLabel}" Text="Colour" Margin="0,14,0,3" />
         <controls:ColorButton x:Name="ColorBox" Committed="Color_Committed" AutomationProperties.Name="Fill colour" />
         <controls:PaletteStrip Color="{Binding Color, ElementName=ColorBox}" Picker="{x:Reference ColorBox}" Margin="0,8,0,0" Picked="Palette_Picked" />
+        <DockPanel Margin="0,10,0,0">
+            <CheckBox x:Name="GradientBox" Content="Gradient to" Click="Gradient_Click" VerticalAlignment="Center"
+                      ToolTip="Drag across an area to fill it with colours running from the colour above to this one, in the direction of the drag" />
+            <controls:ColorButton x:Name="Color2Box" Committed="Color_Committed" Margin="10,0,0,0"
+                                  AutomationProperties.Name="Gradient end colour" />
+        </DockPanel>
         <DockPanel Margin="0,14,0,0">
             <TextBlock x:Name="ToleranceText" DockPanel.Dock="Right" />
             <TextBlock Text="Tolerance in photos" />

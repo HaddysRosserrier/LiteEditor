@@ -55,7 +55,7 @@ public static class EnclosedArea
         {
             dc.PushTransform(new MatrixTransform(toPixels));
             foreach (var s in drawing.Strokes)
-                dc.DrawGeometry(null, PenStroke.CreatePen(Colors.Black, s.Width), s.Drawing.Geometry);
+                dc.DrawGeometry(null, PenStroke.CreatePen(Colors.Black, s.Width), PenStroke.CreateGeometry(s.Points));
         }
         var bitmap = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
         bitmap.Render(visual);
