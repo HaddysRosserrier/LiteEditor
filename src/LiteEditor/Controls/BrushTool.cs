@@ -1,4 +1,4 @@
-using System.Windows;
+﻿using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -164,7 +164,15 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         public required uint[] Pixels, Before;
         public required byte[] Cover;
         public required WriteableBitmap Display;
+
+        /// <summary>
+        /// Clear instead of the canvas: paint and spray only add colour, so like the pen they draw
+        /// over the picture and need nothing from it. Only smudge and clone work on what is shown.
+        /// </summary>
+        public required bool Clear;
     }
+
+    private bool NeedsCanvas => Mode is BrushMode.Smudge or BrushMode.Clone;
 
     // Painting runs on another thread, one step after another in the order they were asked for, so
     // that the pen is never held up: points keep coming in while earlier ones are still being painted.
@@ -212,6 +220,9 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         _radius = Radius(canvas);
         var start = canvas.CanvasToPixels.Transform(p);
         var mode = Mode;
+        // Paint is shown as it is painted the way the pen shows its line: drawn, not as pixels.
+        _vectorPreview = mode == BrushMode.Paint;
+        _path = _vectorPreview ? [p] : null;
         Paint(canvas, c =>
         {
             _carriedSide = 0;
@@ -241,6 +252,57 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         {
             foreach (var p in points) MoveTo(c, p);
         });
+        if (_path is { } path)
+        {
+            foreach (var s in screen) path.Add(ToPixels(s, toScreen));
+            RaiseChanged();
+        }
+    }
+
+    // Paint mode: the stroke so far in canvas pixels, shown like a pen line while the pixels are worked out.
+    private List<Point>? _path;
+    private bool _vectorPreview;
+
+    /// <summary>
+    /// The paint stroke as it will look, drawn rather than painted pixel by pixel, so that showing
+    /// it costs no more than a pen line. The soft edge is a few lines inside each other, each a little
+    /// narrower and as see-through as <see cref="Weight"/> asks there; together they fade like the brush.
+    /// </summary>
+    internal static Drawing PaintPreview(IReadOnlyList<Point> path, Color color, double size, double fade)
+    {
+        var line = new StreamGeometry();
+        using (var c = line.Open())
+        {
+            c.BeginFigure(path[0], false, false);
+            // A single dab still needs a line to show its round ends.
+            c.LineTo(path.Count > 1 ? path[1] : path[0] + new Vector(0.01, 0), true, true);
+            for (var i = 2; i < path.Count; i++) c.LineTo(path[i], true, true);
+        }
+        line.Freeze();
+
+        const int bands = 8;
+        var radius = Math.Max(0.5, size / 2);
+        var group = new DrawingGroup { Opacity = color.A / 255.0 };
+        var opaque = Color.FromRgb(color.R, color.G, color.B);
+        using (var dc = group.Open())
+        {
+            // The bands lie where the brush fades; inside that it covers fully.
+            var edge = Math.Clamp(Math.Max(fade, 1 / radius), 1e-6, 1);
+            var covered = 0.0;
+            for (var j = 0; j <= bands; j++)
+            {
+                // From the outside in: each band covers as much more as the brush does there.
+                var outer = 1 - edge * j / bands;
+                var target = j == bands ? 1 : Weight(outer - edge * 0.5 / bands, fade, radius);
+                if (target <= covered) continue;
+                var alpha = covered >= 1 ? 0 : 1 - (1 - target) / (1 - covered);
+                covered = target;
+                var pen = PenStroke.CreatePen(Color.FromArgb((byte)Math.Round(255 * Math.Clamp(alpha, 0, 1)), opaque.R, opaque.G, opaque.B), 2 * radius * outer);
+                dc.DrawGeometry(null, pen, line);
+            }
+        }
+        group.Freeze();
+        return group;
     }
 
     /// <summary>Returns false when the brush has not moved far enough to do anything.</summary>
@@ -289,6 +351,8 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         Func<int, Color>? paint = !UsesColor ? null : gradient ? GradientAt : _ => color;
         PatchInput? input = null;
         var finished = Paint(canvas, c => input = Finish(c, cancelled, gradient, paint));
+        var preview = _path is { } path && !cancelled ? PaintPreview(path, color, Size, Fade) : null;
+        _path = null;
         if (!cancelled)
         {
             var job = finished.ContinueWith(done =>
@@ -298,9 +362,11 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
                 _ = patch?.Image; // made now, rather than when it is first drawn
                 return patch;
             }, TaskScheduler.Default);
-            _pending.Enqueue(new Pending(canvas, job));
+            _pending.Enqueue(new Pending(canvas, job, preview));
             var dispatcher = Dispatcher.CurrentDispatcher;
-            job.ContinueWith(_ => dispatcher.BeginInvoke(ApplyFinished), TaskScheduler.Default);
+            // Put in the mask once input is quiet, so that the redraw it causes never holds up the pen;
+            // until then the stroke is shown from here.
+            job.ContinueWith(_ => dispatcher.BeginInvoke(DispatcherPriority.Background, ApplyFinished), TaskScheduler.Default);
         }
         RaiseChanged();
     }
@@ -343,7 +409,12 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     {
         var shown = false;
         if (_work is { } canvas)
-            lock (_paintLock) shown = Show(canvas);
+            lock (_paintLock)
+            {
+                // Paint is drawn as lines, so its pixels need not be copied to the screen.
+                if (_vectorPreview) _shown = Int32Rect.Empty;
+                else shown = Show(canvas);
+            }
         if (shown) RaiseChanged();
         if (_stroking || !_painting.IsCompleted || shown) return;
         CompositionTarget.Rendering -= Upload;
@@ -351,7 +422,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     }
 
     /// <summary>A finished stroke whose patch is still being made.</summary>
-    private sealed record Pending(Work Canvas, Task<ImagePatch?> Job);
+    private sealed record Pending(Work Canvas, Task<ImagePatch?> Job, Drawing? Preview);
 
     private readonly Queue<Pending> _pending = new();
 
@@ -366,9 +437,36 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
             applied = true;
         }
         if (!applied) return;
-        if (_pending.Count == 0)
-            lock (_paintLock) _unapplied = Int32Rect.Empty;
+        if (_pending.Count == 0) AllApplied(now: false);
         RaiseChanged();
+    }
+
+    /// <summary>
+    /// Once every finished stroke is part of the mask, the canvas above stops showing them. A clear
+    /// sheet is cleared where they were, as the pen's line goes once it is part of the drawing.
+    /// </summary>
+    private void AllApplied(bool now)
+    {
+        Int32Rect area;
+        lock (_paintLock)
+        {
+            area = _unapplied;
+            _unapplied = Int32Rect.Empty;
+        }
+        if (area.IsEmpty || _work is not { Clear: true } sheet) return;
+        if (now)
+            lock (_paintLock) ClearSheet(sheet, area);
+        else
+            Paint(sheet, c => ClearSheet(c, area));
+    }
+
+    /// <summary>Clears what finished strokes left on a clear sheet, but not the stroke being painted.</summary>
+    private void ClearSheet(Work sheet, Int32Rect area)
+    {
+        for (var y = area.Y; y < area.Y + area.Height; y++)
+            for (int x = area.X, i = y * sheet.Width + x; x < area.X + area.Width; x++, i++)
+                if (sheet.Cover[i] == 0) sheet.Pixels[i] = sheet.Before[i] = 0;
+        _shown = Union(_shown, area);
     }
 
     /// <summary>
@@ -382,7 +480,9 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         if (_work is { } canvas)
             lock (_paintLock) Show(canvas);
         while (_pending.TryDequeue(out var next)) Apply(next);
-        lock (_paintLock) _unapplied = Int32Rect.Empty;
+        AllApplied(now: true);
+        if (_work is { } shown)
+            lock (_paintLock) Show(shown);
         RaiseChanged();
     }
 
@@ -402,6 +502,9 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     }
 
     public override void OnDocumentEdited() => WarmUp();
+
+    // Picking up the brush gets the canvas ready while the pen is brought to it, not when it touches down.
+    public override void OnStarted() => WarmUp();
 
     private bool _warming, _closed;
 
@@ -426,7 +529,8 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     {
         var state = Document.State;
         var selected = Document.SelectedLayer is DrawingLayer { IsMask: true } m ? m : null;
-        if (_work is { } kept && ReferenceEquals(kept.State, state) && (selected == null ? kept.IsNew : kept.MaskId == selected.Id))
+        var clear = !NeedsCanvas;
+        if (_work is { } kept && ReferenceEquals(kept.State, state) && kept.Clear == clear && (selected == null ? kept.IsNew : kept.MaskId == selected.Id))
             return kept;
 
         var mask = selected ?? Document.NewMask();
@@ -446,14 +550,24 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         toPixels.Translate(-area.X, -area.Y);
         toPixels.Scale(resolution, resolution);
 
-        var pixels = CanvasRenderer.RenderPixels(shown, toPixels, width, height);
+        // A clear sheet stays clear between strokes, so it only has to follow the mask when the
+        // document changes; nothing is rendered. Not while strokes still use it.
+        if (clear && _work is { Clear: true } sheet && sheet.Width == width && sheet.Height == height
+            && sheet.CanvasToPixels == toPixels && _painting.IsCompleted && _pending.Count == 0)
+        {
+            (sheet.State, sheet.MaskId, sheet.NewMask, sheet.IsNew) = (state, mask.Id, mask, selected == null);
+            return sheet;
+        }
+
+        var pixels = clear ? new uint[width * height] : CanvasRenderer.RenderPixels(shown, toPixels, width, height);
         var display = new WriteableBitmap(width, height, 96, 96, PixelFormats.Pbgra32, null);
-        display.WritePixels(new Int32Rect(0, 0, width, height), pixels, width * 4, 0);
+        if (!clear) display.WritePixels(new Int32Rect(0, 0, width, height), pixels, width * 4, 0);
         return new Work
         {
             State = state, MaskId = mask.Id, NewMask = mask, IsNew = selected == null,
             CanvasToPixels = toPixels, Area = area, Resolution = resolution, Width = width, Height = height,
             Pixels = pixels, Before = (uint[])pixels.Clone(), Cover = new byte[pixels.Length], Display = display,
+            Clear = clear,
         };
     }
 
@@ -802,6 +916,18 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     {
         // The stroke in progress, and finished strokes until their patches are part of the mask layer.
         if (_work is not { } canvas) return;
+        if (_vectorPreview)
+        {
+            var bounds = Document.State.Bounds;
+            dc.PushClip(new RectangleGeometry(new Rect(toScreen.Transform(bounds.TopLeft), toScreen.Transform(bounds.BottomRight))));
+            dc.PushTransform(new MatrixTransform(toScreen));
+            foreach (var p in _pending)
+                if (p.Preview != null) dc.DrawDrawing(p.Preview);
+            if (_path is { } path) dc.DrawDrawing(PaintPreview(path, Color, Size, Fade));
+            dc.Pop();
+            dc.Pop();
+            return;
+        }
         Int32Rect area;
         lock (_paintLock) area = Union(_dirty, _unapplied);
         if (area.IsEmpty) return;
@@ -842,3 +968,4 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
 
     public override Cursor CursorAt(Point screen, Matrix toScreen) => Cursors.Cross;
 }
+

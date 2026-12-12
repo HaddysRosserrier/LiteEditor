@@ -215,6 +215,47 @@ public class BrushTests
         }
     }
 
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(0.5)]
+    [InlineData(1.0)]
+    public void Paint_looks_the_same_while_painted_as_once_it_is_done(double fade)
+    {
+        var document = new CanvasDocument("c", CanvasState.Blank(200, 100));
+        var tool = new BrushTool(document, BrushMode.Paint) { Color = Colors.Blue, Size = 40, Fade = fade };
+        try
+        {
+            Stroke(tool, new(40, 50), new(160, 50));
+
+            // The preview, as it is shown while painting, over the same white canvas.
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            {
+                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, 200, 100));
+                dc.DrawDrawing(BrushTool.PaintPreview([new(40, 50), new(160, 50)], Colors.Blue, 40, fade));
+            }
+            var target = new System.Windows.Media.Imaging.RenderTargetBitmap(200, 100, 96, 96, PixelFormats.Pbgra32);
+            target.Render(visual);
+            var shown = Pixels(target);
+
+            // Across the stroke, from its middle out past its edge.
+            foreach (var y in new[] { 50, 56, 62, 66, 69, 72 })
+            {
+                var done = PixelAt(document.State, 100, y);
+                var preview = shown[y * 200 + 100];
+                // The red channel shows how much blue covers the white.
+                var difference = Math.Abs((int)(done >> 16 & 255) - (int)(preview >> 16 & 255));
+                // The one pixel at a sharp edge is smoothed a little differently by a drawn line.
+                var allowed = fade == 0 && y == 69 ? 40 : 24;
+                Assert.True(difference <= allowed, $"fade {fade}, {y - 50} px from the middle: done {done:X8}, while painting {preview:X8}");
+            }
+        }
+        finally
+        {
+            (tool.Color, tool.Fade) = (Colors.Black, 0.5);
+        }
+    }
+
     [Fact]
     public void Paint_is_kept_as_pure_colour_on_a_mask()
     {

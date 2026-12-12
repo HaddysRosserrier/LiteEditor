@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -47,6 +47,13 @@ public sealed class EditorSurface : FrameworkElement
 
     // The rulers and pointer marker are separate layers, so moving the mouse does not redraw the photos.
     private readonly DrawingVisual _rulers = new();
+    // The layers, each in a visual of its own that is drawn again only when that layer changes, so
+    // that a change to one layer, such as a finished stroke, does not redraw all the others. Zooming
+    // and panning only move them. Over them: the canvas edge, guides and selection.
+    private readonly ContainerVisual _scene = new();
+    private readonly DrawingVisual _overlay = new();
+    private readonly Dictionary<Guid, (Layer Layer, DrawingVisual Visual)> _layerVisuals = [];
+
     // What the tool draws, such as a stroke being painted, so that it can change without redrawing everything under it.
     private readonly DrawingVisual _tool = new();
     private readonly DrawingVisual _marker = new();
@@ -68,10 +75,12 @@ public sealed class EditorSurface : FrameworkElement
         Focusable = true;
         ClipToBounds = true;
         FocusVisualStyle = null;
+        AddVisualChild(_scene);
+        AddVisualChild(_overlay);
         AddVisualChild(_tool);
         AddVisualChild(_rulers);
         AddVisualChild(_marker);
-        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+        SetScaling(BitmapScalingMode.HighQuality);
 
         // A pen on the canvas draws the moment it touches down. See PenInput.
         _ = new PenInput(this);
@@ -81,7 +90,7 @@ public sealed class EditorSurface : FrameworkElement
         _sharpenTimer.Tick += (_, _) =>
         {
             _sharpenTimer.Stop();
-            RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+            SetScaling(BitmapScalingMode.HighQuality);
         };
     }
 
@@ -98,9 +107,9 @@ public sealed class EditorSurface : FrameworkElement
         set => SetValue(ShowRulersProperty, value);
     }
 
-    protected override int VisualChildrenCount => 3;
+    protected override int VisualChildrenCount => 5;
 
-    protected override Visual GetVisualChild(int index) => index switch { 0 => _tool, 1 => _rulers, _ => _marker };
+    protected override Visual GetVisualChild(int index) => index switch { 0 => _scene, 1 => _overlay, 2 => _tool, 3 => _rulers, _ => _marker };
 
     private bool RulersVisible => ShowRulers && Document != null;
 
@@ -125,6 +134,7 @@ public sealed class EditorSurface : FrameworkElement
         CloseTool(apply: true);
         Tool = tool;
         tool.Changed += OnToolChanged;
+        tool.OnStarted();
         InvalidateVisual();
         ToolChanged?.Invoke(this, EventArgs.Empty);
     }
@@ -253,9 +263,15 @@ public sealed class EditorSurface : FrameworkElement
             Math.Round((ActualHeight + ruler - h * d.Zoom) / 2));
     }
 
+    private void SetScaling(BitmapScalingMode mode)
+    {
+        RenderOptions.SetBitmapScalingMode(this, mode);
+        RenderOptions.SetBitmapScalingMode(_scene, mode);
+    }
+
     private void DrawFastForNow()
     {
-        RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.Linear);
+        SetScaling(BitmapScalingMode.Linear);
         _sharpenTimer.Stop();
         _sharpenTimer.Start();
     }
@@ -267,6 +283,9 @@ public sealed class EditorSurface : FrameworkElement
         dc.DrawRectangle(WorkspaceBrush, null, new Rect(RenderSize));
         if (Document is not { } d)
         {
+            _scene.Children.Clear();
+            _layerVisuals.Clear();
+            using (_overlay.RenderOpen()) { }
             DrawTool();
             DrawRulers();
             return;
@@ -277,35 +296,63 @@ public sealed class EditorSurface : FrameworkElement
         if (d.State.Background.A < 255) dc.DrawRectangle(Checkerboard, null, canvas);
         dc.DrawRectangle(new SolidColorBrush(d.State.Background), null, canvas);
 
-        dc.PushClip(new RectangleGeometry(canvas));
-        dc.PushTransform(new MatrixTransform(d.Zoom, 0, 0, d.Zoom, d.Pan.X, d.Pan.Y));
-        var toolLayer = Tool?.OwnLayer;
-        foreach (var layer in d.State.Layers)
+        UpdateScene(d);
+        using (var over = _overlay.RenderOpen())
         {
-            if (layer == toolLayer || layer.Hidden) continue;
-            if (layer is IDrawnLayer drawn)
-            {
-                drawn.Draw(dc);
-                continue;
-            }
-            var photo = (PhotoLayer)layer;
-            dc.PushTransform(new MatrixTransform(photo.PixelsToCanvas));
-            dc.DrawImage(photo.Image, CanvasRenderer.ShownArea(photo));
-            dc.Pop();
+            over.DrawRectangle(null, CanvasEdgePen, Rect.Inflate(canvas, 0.5, 0.5));
+            if (ShowRulers)
+                foreach (var guide in d.State.Guides) DrawLine(over, GuidePen, guide);
+            if (_snapX is { } x) DrawLine(over, SnapPen, new Guide(true, x));
+            if (_snapY is { } y) DrawLine(over, SnapPen, new Guide(false, y));
+            if (Tool is not { IsValid: true } && Framed(d) is { } selected) DrawSelection(over, selected);
         }
-        dc.Pop();
-        dc.Pop();
-
-        dc.DrawRectangle(null, CanvasEdgePen, Rect.Inflate(canvas, 0.5, 0.5));
-        if (ShowRulers)
-            foreach (var guide in d.State.Guides) DrawLine(dc, GuidePen, guide);
-        if (_snapX is { } x) DrawLine(dc, SnapPen, new Guide(true, x));
-        if (_snapY is { } y) DrawLine(dc, SnapPen, new Guide(false, y));
-        if (Tool is not { IsValid: true } && Framed(d) is { } selected) DrawSelection(dc, selected);
         DrawTool();
         DrawRulers();
 
         Dispatcher.BeginInvoke(() => ViewChanged?.Invoke(this, EventArgs.Empty));
+    }
+
+    /// <summary>Puts the layers in place, drawing again only those that changed.</summary>
+    private void UpdateScene(CanvasDocument d)
+    {
+        _scene.Transform = new MatrixTransform(d.Zoom, 0, 0, d.Zoom, d.Pan.X, d.Pan.Y);
+        _scene.Clip = new RectangleGeometry(new Rect(0, 0, d.State.Width, d.State.Height));
+
+        var toolLayer = Tool?.OwnLayer;
+        var shown = new List<Visual>();
+        var kept = new HashSet<Guid>();
+        foreach (var layer in d.State.Layers)
+        {
+            if (layer == toolLayer || layer.Hidden) continue;
+            kept.Add(layer.Id);
+            if (!_layerVisuals.TryGetValue(layer.Id, out var cached) || !ReferenceEquals(cached.Layer, layer))
+            {
+                var visual = cached.Visual ?? new DrawingVisual();
+                using (var dc = visual.RenderOpen()) DrawLayer(dc, layer);
+                cached = (layer, visual);
+                _layerVisuals[layer.Id] = cached;
+            }
+            shown.Add(cached.Visual);
+        }
+        foreach (var gone in _layerVisuals.Keys.Where(id => !kept.Contains(id)).ToList()) _layerVisuals.Remove(gone);
+
+        var children = _scene.Children;
+        if (children.Count == shown.Count && shown.Select((v, i) => ReferenceEquals(children[i], v)).All(same => same)) return;
+        children.Clear();
+        foreach (var visual in shown) children.Add(visual);
+    }
+
+    private static void DrawLayer(DrawingContext dc, Layer layer)
+    {
+        if (layer is IDrawnLayer drawn)
+        {
+            drawn.Draw(dc);
+            return;
+        }
+        var photo = (PhotoLayer)layer;
+        dc.PushTransform(new MatrixTransform(photo.PixelsToCanvas));
+        dc.DrawImage(photo.Image, CanvasRenderer.ShownArea(photo));
+        dc.Pop();
     }
 
     private void DrawLine(DrawingContext dc, Pen pen, Guide guide)
@@ -439,7 +486,14 @@ public sealed class EditorSurface : FrameworkElement
         }
     }
 
-    internal void PenUp(bool cancelled) => EndDrag(commit: !cancelled, Document);
+    internal void PenUp(bool cancelled)
+    {
+        EndDrag(commit: !cancelled, Document);
+        // Like the pen's own pointer, the brush outline goes once the stroke is drawn. A pen that
+        // hovers brings it back as it moves.
+        _pointer = null;
+        DrawMarker();
+    }
 
     protected override void OnMouseMove(MouseEventArgs e)
     {

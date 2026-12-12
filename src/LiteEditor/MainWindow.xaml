@@ -1,4 +1,4 @@
-<Window x:Class="LiteEditor.MainWindow"
+﻿<Window x:Class="LiteEditor.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:LiteEditor.Controls"
@@ -167,12 +167,16 @@
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE74D;" />
             </Button>
 
+            <Button x:Name="LeaveFullScreenButton" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Margin="6,0,0,0" Click="FullScreen_Click"
+                    Visibility="Collapsed" ToolTip="Leave full screen (F11)" AutomationProperties.Name="Leave full screen">
+                <TextBlock Style="{StaticResource Icon}" Text="&#xE73F;" />
+            </Button>
             <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Focusable="False" Content="Export"
                     Click="Export_Click" IsEnabled="{Binding Active.HasLayers, FallbackValue=False}" ToolTip="Export as PNG, JPEG, WebP, TIFF or BMP (Ctrl+E)" />
         </DockPanel>
 
         <!-- Canvas tabs -->
-        <Border Grid.Row="1" Grid.ColumnSpan="2" Background="#151515" MouseLeftButtonDown="TabStrip_MouseLeftButtonDown" PreviewMouseDown="Toolbar_PreviewMouseDown">
+        <Border x:Name="TabStrip" Grid.Row="1" Grid.ColumnSpan="2" Background="#151515" MouseLeftButtonDown="TabStrip_MouseLeftButtonDown" PreviewMouseDown="Toolbar_PreviewMouseDown">
             <DockPanel Margin="8,5,8,0" HorizontalAlignment="Left">
                 <!-- Follows the last tab, and stays in view when there are more tabs than fit. -->
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Height="32">
@@ -318,7 +322,7 @@
                                 <TextBox Text="{Binding LayerY}" AutomationProperties.Name="Top" />
                             </StackPanel>
                             <StackPanel Margin="0,0,8,0">
-                                <TextBlock Style="{StaticResource FieldLabel}" Text="Rotation (°)" />
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Rotation (Â°)" />
                                 <TextBox Text="{Binding LayerRotation}" AutomationProperties.Name="Rotation" />
                             </StackPanel>
                         </UniformGrid>
@@ -334,7 +338,7 @@
         </Border>
 
         <!-- Status bar -->
-        <Border Grid.Row="3" Grid.ColumnSpan="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="8,3">
+        <Border x:Name="StatusBar" Grid.Row="3" Grid.ColumnSpan="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="8,3">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding HasActive, Converter={StaticResource VisibleIf}}">
                     <Button x:Name="FullScreenButton" Style="{StaticResource BarButton}" Padding="8,4" Click="FullScreen_Click" ToolTip="Full screen (F11)">

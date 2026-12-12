@@ -9,14 +9,15 @@ namespace LiteEditor.Controls;
 /// Takes a pen on the canvas straight from Windows' pointer messages. Windows only turns a pen
 /// touching down into a mouse click once it has made sure the pen is not tapping or being held
 /// still for a right-click, which delays the start of every stroke; the pointer messages come at
-/// once, with every position the pen reported. Elsewhere, and for the pen's barrel button, the pen
-/// is left to work as the mouse.
+/// once, with every position the pen reported. Some pen tablets tell Windows they are touch screens,
+/// so touch is taken the same way, the first finger only. Elsewhere, and for the pen's barrel
+/// button, the pen is left to work as the mouse.
 /// </summary>
 internal sealed class PenInput
 {
     private const int WM_POINTERUPDATE = 0x0245, WM_POINTERDOWN = 0x0246, WM_POINTERUP = 0x0247, WM_POINTERCAPTURECHANGED = 0x024C;
-    private const int PT_PEN = 3;
-    private const int InContact = 0x0004, SecondButton = 0x0020;
+    private const int PT_TOUCH = 2, PT_PEN = 3;
+    private const int InContact = 0x0004, SecondButton = 0x0020, Primary = 0x2000;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct NativePoint
@@ -91,13 +92,15 @@ internal sealed class PenInput
         if (message is not (WM_POINTERDOWN or WM_POINTERUPDATE or WM_POINTERUP or WM_POINTERCAPTURECHANGED)) return IntPtr.Zero;
         var id = (uint)((long)wParam & 0xFFFF);
         var flags = (int)(((long)wParam >> 16) & 0xFFFF);
-
         try
         {
             switch (message)
             {
                 case WM_POINTERDOWN when _pen == null:
-                    if (!GetPointerType(id, out var type) || type != PT_PEN || (flags & SecondButton) != 0) return IntPtr.Zero;
+                    // Some pen tablets tell Windows they are touch screens. For touch, only the first finger draws.
+                    if (!GetPointerType(id, out var type) || (flags & SecondButton) != 0
+                        || !(type == PT_PEN || (type == PT_TOUCH && (flags & Primary) != 0)))
+                        return IntPtr.Zero;
                     if (!GetPointerInfo(id, out var down)) return IntPtr.Zero;
                     var at = ToSurface(down.PixelLocation);
                     if (!IsOnCanvas(at)) return IntPtr.Zero;

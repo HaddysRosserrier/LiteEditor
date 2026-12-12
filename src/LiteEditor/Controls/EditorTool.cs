@@ -60,6 +60,9 @@ public abstract class EditorTool(CanvasDocument document)
     /// <summary>Draws beside the pointer, such as the outline of a brush. Redrawn whenever the pointer moves.</summary>
     public virtual void DrawPointer(DrawingContext dc, Point screen, Matrix toScreen) { }
 
+    /// <summary>Called once, when the tool is taken up.</summary>
+    public virtual void OnStarted() { }
+
     /// <summary>Called after the document has changed for any reason, including undo.</summary>
     public virtual void OnDocumentEdited() { }
 
