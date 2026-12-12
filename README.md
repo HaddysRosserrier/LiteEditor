@@ -1,31 +1,31 @@
-﻿# LiteEditor
+# LiteEditor
 
 A lightweight photo editor for Windows, written in C# and WPF. Place photos on a canvas, arrange, crop and cut them out, add text and speech boxes, draw and fill with colour (also on mask layers that leave everything underneath untouched), save your work to continue later, and export without losing quality.
 
 ## Run it
 
-Needs the .NET 9 SDK on 64-bit Windows 10 or 11.
+Needs the .NET 11 SDK on 64-bit Windows 10 or 11. The app is built for .NET 9, 10 and 11, so `run` and `publish` need `-f` to choose one; `dotnet test` runs the tests on all three.
 
 ```
-dotnet run --project src/LiteEditor
+dotnet run --project src/LiteEditor -f net10.0-windows
 dotnet test
 ```
 
-To build a copy to use or share (the other computer needs the .NET Desktop Runtime 9 or newer):
+To build a copy to use or share (the other computer needs the .NET Desktop Runtime of that version or newer; use `net9.0-windows` for .NET 9):
 
 ```
-dotnet publish src/LiteEditor -c Release -o publish
+dotnet publish src/LiteEditor -c Release -f net10.0-windows -o publish
 ```
 
 ## Installer
 
 ```
-dotnet build installer -c Release
+powershell -File installer/build-installers.ps1
 ```
 
-This publishes the app and packs it into `installer/bin/x64/Release/LiteEditor-Setup.msi` (about 5 MB). The WiX Toolset comes from NuGet during the build, so nothing else needs to be installed.
+This builds three installers in `installer/bin/x64/Release/` (about 5 MB each): `LiteEditor-Setup-net11.msi`, `LiteEditor-Setup-net10.msi` and `LiteEditor-Setup-net9.msi`, for computers with .NET 11, 10 or 9. To build just one, use `dotnet build installer -c Release -p:DotNet=9` (or `11`; `10` is the default). The WiX Toolset comes from NuGet during the build, so nothing else needs to be installed.
 
-The installer puts LiteEditor in Program Files (Windows asks for permission), adds it to the Start menu and the desktop, makes `.lite` files open in LiteEditor with its icon, and lists it under "Open with" for photos without changing what opens them by default. It stops with a download link if the .NET Desktop Runtime 9 or newer is missing; LiteEditor also runs on later versions of .NET. Installing a newer version replaces the old one, and it can be removed in Settings > Apps.
+The installer puts LiteEditor in Program Files (Windows asks for permission), adds it to the Start menu and the desktop, makes `.lite` files open in LiteEditor with its icon, and lists it under "Open with" for photos without changing what opens them by default. It stops with a download link if the .NET Desktop Runtime it was built for (9, 10 or 11, or newer) is missing; LiteEditor also runs on later versions of .NET. Installing a newer version replaces the old one (also when switching between the .NET 9, 10 and 11 installers), and it can be removed in Settings > Apps.
 
 To release a new version, raise `<Version>` in `src/LiteEditor/LiteEditor.csproj`. The installer takes its version from there.
 
@@ -58,7 +58,7 @@ The icon is `src/LiteEditor/Assets/LiteEditor.svg`. `LiteEditor.ico` next to it 
 | Spray | G, then hold the button down to spray specks of colour like a spray can: the longer you hold still, the thicker it gets. "Density" sets how thickly the specks come out, and "Fade" gathers more of them in the middle |
 | Clone (copy one spot onto another) | W, Alt-click the spot to copy from, then paint where it should go. The copy follows the brush; Alt-click again for a new spot. Brush, spray, smudge and clone strokes go onto the selected mask layer, or a new one, so the photo itself never changes: hide the mask to compare, and the pen's eraser removes whole strokes. Enter or Esc puts the brush away |
 | Choose a colour | Click a colour box in the side panel: pick any colour in the colour area and hue strip, a palette colour, or type a colour code |
-| Switch between your own colours | Under the colour of the pen, bucket and brush, and in every colour box, are up to 10 colours of your own. Click one to use it, and "+" adds the current colour. If that colour is already there, "+" opens the colour box instead, and the colour you choose is added when it closes. To change one, choose the new colour, then right-click the one to change and pick "Replace with the current colour": it keeps its place and number key. To remove one, click the × on its corner when the mouse is over it, or right-click it and pick "Remove". With the pen, bucket or brush, keys 1 to 9 and 0 pick them in order. They are kept for next time |
+| Switch between your own colours | Under the colour of the pen, bucket and brush, and in every colour box, are up to 10 colours of your own. Click one to use it, and "+" adds the current colour. If that colour is already there, "+" opens the colour box instead, and the colour you choose is added when it closes. To change one, choose the new colour, then right-click the one to change and pick "Replace with the current colour": it keeps its place and number key. To remove one, click the Ã— on its corner when the mouse is over it, or right-click it and pick "Remove". With the pen, bucket or brush, keys 1 to 9 and 0 pick them in order. They are kept for next time |
 | Pick a colour from the canvas | The eyedropper next to the colour code, then click the canvas; Esc cancels. With the pen, bucket or brush, Alt-click or press I. It takes the colour as it will be exported, and keeps the opacity you had chosen |
 | Copy, cut, paste | Ctrl+C, Ctrl+X, Ctrl+V. Works between canvases and with other programs |
 | Move | Drag (Shift keeps it straight), or the arrow keys |
@@ -66,7 +66,7 @@ The icon is `src/LiteEditor/Assets/LiteEditor.svg`. `LiteEditor.ico` next to it 
 | Line photos up | They snap to canvas edges and centre, to each other, and to guides. Hold Ctrl to place them freely |
 | Add a guide | Drag from the top or left ruler. Drag it back onto the ruler to remove it |
 | Show or hide rulers and guides | Ctrl+R |
-| Rotate | Drag the blue dot (Shift for 15° steps), type an angle, or R / Shift+R for 90° |
+| Rotate | Drag the blue dot (Shift for 15Â° steps), type an angle, or R / Shift+R for 90Â° |
 | Mirror | X mirrors left to right, Shift+X top to bottom, or use the two mirror buttons in the toolbar. A photo that fills the canvas takes everything drawn over it along. Text stays readable: a box mirrors its shape and where its tail points |
 | Merge layers | Select a layer and press Merge under Layers (Ctrl+M) to flatten it into the one under it, for instance pen lines or smudges on a mask layer into the photo, so that they move, resize and turn together. Repeat to merge more. Text, boxes and lines in it can no longer be changed on their own afterwards, and Ctrl+Z takes it back |
 | Crop | C, then drag the frame. Enter applies, Esc cancels. Press C again later to change it |
@@ -93,7 +93,7 @@ The tools sit under the left hand:
 | F | Fill bucket | V | Speech box |
 | T | Text box | B | Box |
 | C | Crop | M | Mask layer |
-| H | Hide or show a layer | R, Shift+R | Rotate 90° |
+| H | Hide or show a layer | R, Shift+R | Rotate 90Â° |
 | X, Shift+X | Mirror left to right, top to bottom | Ctrl+M | Merge down |
 | G | Spray | | |
 | I | Pick a colour from the canvas (with the pen, bucket or brush) | 1 to 0 | Colours from your palette |
@@ -129,7 +129,7 @@ Templates are separate: they are kept in `%APPDATA%\LiteEditor\sizes.json`.
 ## How quality is kept
 
 - Edits only change where a photo is placed. Its pixels are never modified, so rotating or resizing repeatedly does no damage. A crop, cut-out or paint from the fill bucket is kept beside the photo and applied when drawing.
-- Every export is rendered from the original pixels. A photo at its original size, at any multiple of 90°, comes out identical in the lossless formats. Other angles and sizes are resampled once.
+- Every export is rendered from the original pixels. A photo at its original size, at any multiple of 90Â°, comes out identical in the lossless formats. Other angles and sizes are resampled once.
 - Brush, spray, smudge and clone strokes are kept as pixels on a mask layer, at canvas resolution (at most 16 megapixels for the whole canvas), and saved losslessly. "Full photo detail" does not add detail to them.
 - Text, boxes and pen lines are drawn as vectors at the size of the export, so they are always sharp. Shapes filled with the bucket have their edge hidden under the lines around them.
 - "Full photo detail" enlarges the exported image so that photos shrunk to fit the canvas keep their resolution, up to 120 megapixels.

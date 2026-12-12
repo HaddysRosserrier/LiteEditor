@@ -1,4 +1,4 @@
-<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+﻿<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
      xmlns:netfx="http://wixtoolset.org/schemas/v4/wxs/netfx">
 
   <!-- The upgrade code must never change, so that a new version replaces the old one. -->
@@ -13,9 +13,9 @@
     <Property Id="ARPPRODUCTICON" Value="LiteEditor.ico" />
     <Property Id="ARPNOMODIFY" Value="1" />
 
-    <!-- LiteEditor needs the .NET Desktop Runtime, version 9 or newer. -->
-    <netfx:DotNetCompatibilityCheck Property="DOTNETDESKTOP" RuntimeType="desktop" Platform="x64" Version="9.0.0" RollForward="major" />
-    <CustomAction Id="NeedsDotNet" Error="LiteEditor needs the .NET Desktop Runtime 9 or newer (x64). Download it from https://dotnet.microsoft.com/download/dotnet, install it, and then run this installer again." />
+    <!-- LiteEditor needs the .NET Desktop Runtime it was built for ($(DotNet)), or newer. -->
+    <netfx:DotNetCompatibilityCheck Property="DOTNETDESKTOP" RuntimeType="desktop" Platform="x64" Version="$(DotNet).0.0" RollForward="major" />
+    <CustomAction Id="NeedsDotNet" Error="LiteEditor needs the .NET Desktop Runtime $(DotNet) or newer (x64). Download it from https://dotnet.microsoft.com/download/dotnet, install it, and then run this installer again." />
     <InstallUISequence>
       <Custom Action="NeedsDotNet" After="Wix4NetFxDotNetCompatibilityCheck_X64" Condition="NOT Installed AND DOTNETDESKTOP &lt;&gt; &quot;0&quot;" />
     </InstallUISequence>

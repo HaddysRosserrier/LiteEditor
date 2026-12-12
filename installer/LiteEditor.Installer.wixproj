@@ -1,16 +1,23 @@
 <Project Sdk="WixToolset.Sdk/5.0.2">
   <!--
-    Builds the Windows installer: dotnet build installer -c Release
-    It publishes the app first, then packs it into bin\Release\LiteEditor-Setup.msi.
+    Builds the Windows installer for one .NET version:
+      dotnet build installer -c Release                  (.NET 10, the default)
+      dotnet build installer -c Release -p:DotNet=9      (.NET 9)
+    It publishes the app for that .NET first, then packs it into
+    bin\x64\Release\LiteEditor-Setup-net<version>.msi. build-installers.ps1 builds both.
   -->
   <PropertyGroup>
-    <OutputName>LiteEditor-Setup</OutputName>
+    <DotNet Condition="'$(DotNet)' == ''">10</DotNet>
+    <AppTargetFramework>net$(DotNet).0-windows</AppTargetFramework>
+    <OutputName>LiteEditor-Setup-net$(DotNet)</OutputName>
     <Platform>x64</Platform>
     <InstallerPlatform>x64</InstallerPlatform>
+    <!-- Keeps the two builds apart, so that one does not reuse the other's files. -->
+    <BaseIntermediateOutputPath>obj\net$(DotNet)\</BaseIntermediateOutputPath>
     <!-- Warns about replacing the same version, which Package.wxs allows on purpose. -->
     <SuppressIces>ICE61</SuppressIces>
-    <AppDir>$(MSBuildThisFileDirectory)obj\app\</AppDir>
-    <DefineConstants>AppDir=$(AppDir);AssetsDir=$(MSBuildThisFileDirectory)..\src\LiteEditor\Assets\</DefineConstants>
+    <AppDir>$(MSBuildThisFileDirectory)obj\app-net$(DotNet)\</AppDir>
+    <DefineConstants>AppDir=$(AppDir);AssetsDir=$(MSBuildThisFileDirectory)..\src\LiteEditor\Assets\;DotNet=$(DotNet)</DefineConstants>
   </PropertyGroup>
 
   <ItemGroup>
@@ -20,6 +27,6 @@
   <Target Name="PublishApp" BeforeTargets="BeforeBuild">
     <RemoveDir Directories="$(AppDir)" />
     <!-- No backslash before the closing quote, or it would escape the quote. -->
-    <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\src\LiteEditor\LiteEditor.csproj&quot; -c Release -o &quot;$(MSBuildThisFileDirectory)obj\app&quot; -p:DebugType=none" />
+    <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)..\src\LiteEditor\LiteEditor.csproj&quot; -c Release -f $(AppTargetFramework) -o &quot;$(MSBuildThisFileDirectory)obj\app-net$(DotNet)&quot; -p:DebugType=none" />
   </Target>
 </Project>
