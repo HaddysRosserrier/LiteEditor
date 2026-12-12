@@ -412,7 +412,12 @@ public sealed class EditorSurface : FrameworkElement
         else
             return;
 
-        if (_drag != DragMode.None) CaptureMouse();
+        if (_drag != DragMode.None)
+        {
+            CaptureMouse();
+            // So that a pen keeps sending all its points even when it goes past the edge of the canvas.
+            if (e.StylusDevice != null) CaptureStylus();
+        }
         e.Handled = true;
     }
 
@@ -421,8 +426,9 @@ public sealed class EditorSurface : FrameworkElement
         var point = e.GetPosition(this);
         _pointer = point;
         if (_drag == DragMode.None) Cursor = CursorAt(point);
-        // A pen tablet's moves already came, every one of them, through OnStylusMove.
-        else if (_drag == DragMode.Tool && e.StylusDevice != null) { }
+        // A pen tablet's moves already came, every one of them, through OnStylusMove. Not every
+        // tablet sends those, so the mouse moves are used until one does.
+        else if (_drag == DragMode.Tool && e.StylusDevice != null && _stylusMoves) { }
         else if (_drag == DragMode.Tool) QueueMoves([point]);
         else PointerMove(point, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), !Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
         DrawMarker();
@@ -431,6 +437,10 @@ public sealed class EditorSurface : FrameworkElement
     // Moves for the tool, collected as they come and handed over together once for each frame,
     // so that taking in the next move never waits for the work the last ones caused.
     private readonly List<Point> _moves = [];
+    private bool _stylusMoves; // the stroke's moves come from the pen tablet itself
+
+    // How far, in screen pixels, the pen's own points may be from the pointer before they are not trusted.
+    private const double StylusTrust = 40;
     private bool _movesQueued;
 
     private void QueueMoves(IEnumerable<Point> points)
@@ -466,6 +476,14 @@ public sealed class EditorSurface : FrameworkElement
         if (points.Count == 0) return;
         var screen = new Point[points.Count];
         for (var i = 0; i < screen.Length; i++) screen[i] = (Point)points[i];
+        // Some tablets report the pen somewhere else than the pointer is, which would draw lines off
+        // to nowhere. Their points are only used while they agree with where the pointer is.
+        if ((screen[^1] - Mouse.GetPosition(this)).Length > StylusTrust)
+        {
+            _stylusMoves = false;
+            return;
+        }
+        _stylusMoves = true;
         QueueMoves(screen);
         _pointer = screen[^1];
         DrawMarker();
@@ -525,6 +543,7 @@ public sealed class EditorSurface : FrameworkElement
 
         if (Tool is { } tool)
         {
+            _stylusMoves = false;
             var overRuler = onRuler;
             if (!overRuler && tool.IsValid && tool.PointerDown(point, ToolMatrix(tool), modifiers, clickCount)) _drag = DragMode.Tool;
             return;
@@ -673,6 +692,7 @@ public sealed class EditorSurface : FrameworkElement
         (_drag, _dragLayer, _stateWithoutGuide) = (DragMode.None, null, null);
         (_snapX, _snapY) = (null, null);
         ReleaseMouseCapture();
+        ReleaseStylusCapture();
         if (wasTool) Tool?.PointerUp(cancelled: !commit);
         InvalidateVisual();
 
