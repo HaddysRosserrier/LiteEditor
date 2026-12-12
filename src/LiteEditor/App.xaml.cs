@@ -46,9 +46,30 @@ public partial class App : Application
         const int disablePenTapFeedback = 0x00000008;
         const int disablePenBarrelFeedback = 0x00000010;
         const int disableFlicks = 0x00010000;
-        _ = SetProp(new WindowInteropHelper(window).EnsureHandle(), "MicrosoftTabletPenServiceProperty",
+        var handle = new WindowInteropHelper(window).EnsureHandle();
+        _ = SetProp(handle, "MicrosoftTabletPenServiceProperty",
             disablePressAndHold | disablePenTapFeedback | disablePenBarrelFeedback | disableFlicks);
+
+        // The circle Windows draws while it waits to see whether the pen is held for a right-click,
+        // and the ripples for taps. Without them Windows also stops waiting for the pen to be held.
+        const int penBarrel = 2, penTap = 3, penDoubleTap = 4, penPressAndHold = 5, penRightTap = 6;
+        const int touchTap = 7, touchDoubleTap = 8, touchPressAndHold = 9, touchRightTap = 10, pressAndTap = 11;
+        var off = 0;
+        foreach (var feedback in new[] { penBarrel, penTap, penDoubleTap, penPressAndHold, penRightTap, touchTap, touchDoubleTap, touchPressAndHold, touchRightTap, pressAndTap })
+        {
+            try
+            {
+                _ = SetWindowFeedbackSetting(handle, feedback, 0, sizeof(int), ref off);
+            }
+            catch (EntryPointNotFoundException)
+            {
+                return; // before Windows 8
+            }
+        }
     }
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowFeedbackSetting(IntPtr window, int feedback, int flags, int size, ref int value);
 
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern bool SetProp(IntPtr window, string name, IntPtr data);

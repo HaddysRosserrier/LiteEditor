@@ -73,11 +73,8 @@ public sealed class EditorSurface : FrameworkElement
         AddVisualChild(_marker);
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
 
-        // A pen tablet draws at once: Windows would otherwise wait to see whether the pen is held
-        // down for a right-click or flicked for a gesture, and show a ripple at each tap.
-        Stylus.SetIsPressAndHoldEnabled(this, false);
-        Stylus.SetIsFlicksEnabled(this, false);
-        Stylus.SetIsTapFeedbackEnabled(this, false);
+        // A pen on the canvas draws the moment it touches down. See PenInput.
+        _ = new PenInput(this);
 
         // Large photos are drawn with fast scaling while things move, then sharply once they stop.
         _sharpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
@@ -412,35 +409,60 @@ public sealed class EditorSurface : FrameworkElement
         else
             return;
 
-        if (_drag != DragMode.None)
-        {
-            CaptureMouse();
-            // So that a pen keeps sending all its points even when it goes past the edge of the canvas.
-            if (e.StylusDevice != null) CaptureStylus();
-        }
+        if (_drag != DragMode.None) CaptureMouse();
         e.Handled = true;
     }
+
+    // ---- Pen ----
+    // A pen on the canvas comes straight from Windows through PenInput, without the mouse.
+
+    internal void PenDown(Point point, int clickCount)
+    {
+        Focus();
+        _pointer = point;
+        if (Keyboard.IsKeyDown(Key.Space)) BeginPan(point);
+        else PointerDown(point, clickCount, Keyboard.Modifiers);
+        DrawMarker();
+    }
+
+    internal void PenMoves(IReadOnlyList<Point> points)
+    {
+        if (points.Count == 0) return;
+        _pointer = points[^1];
+        if (_drag == DragMode.Tool) QueueMoves(points);
+        else
+        {
+            if (_drag != DragMode.None)
+                foreach (var p in points)
+                    PointerMove(p, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), !Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
+            DrawMarker();
+        }
+    }
+
+    internal void PenUp(bool cancelled) => EndDrag(commit: !cancelled, Document);
 
     protected override void OnMouseMove(MouseEventArgs e)
     {
         var point = e.GetPosition(this);
         _pointer = point;
         if (_drag == DragMode.None) Cursor = CursorAt(point);
-        // A pen tablet's moves already came, every one of them, through OnStylusMove. Not every
-        // tablet sends those, so the mouse moves are used until one does.
-        else if (_drag == DragMode.Tool && e.StylusDevice != null && _stylusMoves) { }
-        else if (_drag == DragMode.Tool) QueueMoves([point]);
+        else if (_drag == DragMode.Tool)
+        {
+            // Every position the pointer went through, not just where it is now.
+            // The record can run ahead of this event, which then brings nothing new.
+            if (_history.Take() is { } passed) QueueMoves(passed.ConvertAll(PointFromScreen));
+            else QueueMoves([point]);
+            return; // the marker is drawn once for each frame, with the moves
+        }
         else PointerMove(point, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), !Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
         DrawMarker();
     }
 
+    private readonly PointerHistory _history = new();
+
     // Moves for the tool, collected as they come and handed over together once for each frame,
     // so that taking in the next move never waits for the work the last ones caused.
     private readonly List<Point> _moves = [];
-    private bool _stylusMoves; // the stroke's moves come from the pen tablet itself
-
-    // How far, in screen pixels, the pen's own points may be from the pointer before they are not trusted.
-    private const double StylusTrust = 40;
     private bool _movesQueued;
 
     private void QueueMoves(IEnumerable<Point> points)
@@ -467,29 +489,6 @@ public sealed class EditorSurface : FrameworkElement
             DrawFastForNow();
             tool.PointerMoves(moves, ToolMatrix(tool), Keyboard.Modifiers & ModifierKeys.Shift);
         }
-    }
-
-    /// <summary>
-    /// A pen tablet reports many more positions than reach the mouse events, which skip the ones
-    /// in between. Drawing with all of them keeps quick curves round instead of choppy.
-    /// </summary>
-    protected override void OnStylusMove(StylusEventArgs e)
-    {
-        if (_drag != DragMode.Tool || e.InAir || Tool is not { IsValid: true }) return;
-        var points = e.GetStylusPoints(this);
-        if (points.Count == 0) return;
-        var screen = new Point[points.Count];
-        for (var i = 0; i < screen.Length; i++) screen[i] = (Point)points[i];
-        // Some tablets report the pen somewhere else than the pointer is, which would draw lines off
-        // to nowhere. Their points are only used while they agree with where the pointer is.
-        if ((screen[^1] - Mouse.GetPosition(this)).Length > StylusTrust)
-        {
-            _stylusMoves = false;
-            return;
-        }
-        _stylusMoves = true;
-        QueueMoves(screen);
-        _pointer = screen[^1];
         DrawMarker();
     }
 
@@ -547,7 +546,7 @@ public sealed class EditorSurface : FrameworkElement
 
         if (Tool is { } tool)
         {
-            _stylusMoves = false;
+            _history.Start();
             var overRuler = onRuler;
             if (!overRuler && tool.IsValid && tool.PointerDown(point, ToolMatrix(tool), modifiers, clickCount)) _drag = DragMode.Tool;
             return;
@@ -696,7 +695,6 @@ public sealed class EditorSurface : FrameworkElement
         (_drag, _dragLayer, _stateWithoutGuide) = (DragMode.None, null, null);
         (_snapX, _snapY) = (null, null);
         ReleaseMouseCapture();
-        ReleaseStylusCapture();
         if (wasTool) Tool?.PointerUp(cancelled: !commit);
         InvalidateVisual();
 
