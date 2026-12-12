@@ -30,6 +30,46 @@ public class DrawingTests
         pen.PointerUp(cancelled: false);
     }
 
+    [Fact]
+    public void PenTabletPointsArriveTogetherAndDrawTheSameLine()
+    {
+        Point[] points = [new(50, 50), new(150, 50), new(150, 120), new(60, 120)];
+        var one = Blank();
+        Draw(new PenTool(one) { Color = RedColor, Width = 10 }, points);
+
+        var all = Blank();
+        var pen = new PenTool(all) { Color = RedColor, Width = 10 };
+        var redraws = 0;
+        pen.Changed += (_, _) => redraws++;
+        pen.PointerDown(points[0], Matrix.Identity, ModifierKeys.None, 1);
+        redraws = 0;
+        pen.PointerMoves(points[1..], Matrix.Identity, ModifierKeys.None);
+        Assert.Equal(1, redraws);
+        pen.PointerUp(cancelled: false);
+
+        Assert.Equal(OnlyDrawing(one).Bounds, OnlyDrawing(all).Bounds);
+        Assert.Equal(Red, PixelAt(all.State, 100, 120));
+    }
+
+    [Fact]
+    public void ErasingALongSwipeShowsTheResultOnce()
+    {
+        var document = Blank();
+        var pen = new PenTool(document) { Color = RedColor, Width = 4 };
+        for (var x = 20; x <= 380; x += 10) Draw(pen, new(x, 50), new(x, 250));
+        Assert.Equal(37, OnlyDrawing(document).Strokes.Count);
+
+        pen.Erasing = true;
+        pen.PointerDown(new(5, 150), Matrix.Identity, ModifierKeys.None, 1);
+        var updates = 0;
+        document.PropertyChanged += (_, _) => updates++;
+        pen.PointerMove(new(395, 150), Matrix.Identity, ModifierKeys.None);
+        Assert.Equal(1, updates);
+        pen.PointerUp(cancelled: false);
+
+        Assert.Empty(document.State.Layers);
+    }
+
     /// <summary>A closed square from (100,100) to (200,200), drawn with a black pen 4 pixels wide.</summary>
     private static CanvasDocument WithSquare()
     {

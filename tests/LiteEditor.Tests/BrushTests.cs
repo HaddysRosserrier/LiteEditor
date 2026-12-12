@@ -25,6 +25,7 @@ public class BrushTests
         Assert.True(tool.PointerDown(points[0], Matrix.Identity, ModifierKeys.None, 1));
         foreach (var p in points[1..]) tool.PointerMove(p, Matrix.Identity, ModifierKeys.None);
         tool.PointerUp(cancelled: false);
+        tool.Flush(); // as the window does before anything reads the document
     }
 
     /// <summary>A 200 × 100 canvas that is one photo: red on the left half, blue on the right.</summary>
@@ -148,6 +149,71 @@ public class BrushTests
     }
 
     private static int Channel(uint pixel, int shift) => (int)(pixel >> shift & 255);
+
+    [Fact]
+    public void Strokes_are_finished_in_the_background_and_go_in_in_order()
+    {
+        var document = RedAndBlue();
+        var tool = new BrushTool(document, BrushMode.Paint) { Color = Colors.Lime, Size = 20, Fade = 0 };
+        try
+        {
+            var before = document.State;
+            foreach (var y in new[] { 30, 70 })
+            {
+                Assert.True(tool.PointerDown(new(50, y), Matrix.Identity, ModifierKeys.None, 1));
+                tool.PointerMove(new(150, y), Matrix.Identity, ModifierKeys.None);
+                tool.PointerUp(cancelled: false);
+            }
+            Assert.Same(before, document.State); // the next stroke did not have to wait for the first
+
+            tool.Flush();
+            var mask = Mask(document); // both in the one new mask, not a mask each
+            Assert.Equal(2, mask.Fills.Count);
+            Assert.Equal(0xFF00FF00, PixelAt(document.State, 100, 30));
+            Assert.Equal(0xFF00FF00, PixelAt(document.State, 100, 70));
+            Assert.True(document.CanUndo);
+            document.Undo();
+            Assert.Single(Mask(document).Fills); // one undo step per stroke
+        }
+        finally
+        {
+            (tool.Color, tool.Fade) = (Colors.Black, 0.5);
+        }
+    }
+
+    [Fact]
+    public void Strokes_quicker_than_they_can_be_painted_all_arrive_whole()
+    {
+        var document = RedAndBlue();
+        var tool = new BrushTool(document, BrushMode.Paint) { Color = Colors.Lime, Size = 6, Fade = 0 };
+        try
+        {
+            // Every stroke and point is handed over without waiting for the painting to catch up.
+            for (var y = 5; y <= 95; y += 10)
+            {
+                Assert.True(tool.PointerDown(new(5, y), Matrix.Identity, ModifierKeys.None, 1));
+                for (var x = 6; x <= 195; x++) tool.PointerMoves([new Point(x, y)], Matrix.Identity, ModifierKeys.None);
+                tool.PointerUp(cancelled: false);
+            }
+            tool.Flush();
+
+            var mask = Mask(document);
+            Assert.Equal(10, mask.Fills.Count);
+            for (var y = 5; y <= 95; y += 10)
+            {
+                Assert.Equal(0xFF00FF00, PixelAt(document.State, 20, y));
+                Assert.Equal(0xFF00FF00, PixelAt(document.State, 180, y));
+            }
+            Assert.Equal(Red, PixelAt(document.State, 20, 10)); // between the strokes
+            document.Undo();
+            Assert.Equal(9, Mask(document).Fills.Count);
+            Assert.Equal(Red, PixelAt(document.State, 20, 95)); // the last stroke went last
+        }
+        finally
+        {
+            (tool.Color, tool.Fade) = (Colors.Black, 0.5);
+        }
+    }
 
     [Fact]
     public void Paint_is_kept_as_pure_colour_on_a_mask()

@@ -748,6 +748,7 @@ public partial class MainWindow : Window
     protected override void OnClosing(CancelEventArgs e)
     {
         base.OnClosing(e);
+        Surface.Tool?.Flush();
         FinishEditing();
         if (_writesPending > 0)
         {
@@ -861,6 +862,16 @@ public partial class MainWindow : Window
 
     private static bool IsAlt(KeyEventArgs e) => e.Key == Key.System && e.SystemKey is Key.LeftAlt or Key.RightAlt;
 
+    /// <summary>
+    /// Anything clicked outside the canvas may read or change the document, so a tool that is still
+    /// finishing a stroke in the background puts it in first. On the canvas the next stroke need not wait.
+    /// </summary>
+    protected override void OnPreviewMouseDown(MouseButtonEventArgs e)
+    {
+        if (!Surface.IsMouseOver) Surface.Tool?.Flush();
+        base.OnPreviewMouseDown(e);
+    }
+
     private async void Window_PreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (Surface.IsDragging)
@@ -869,6 +880,8 @@ public partial class MainWindow : Window
             e.Handled = true;
             return;
         }
+        // Keys can undo, save, delete and more, so a stroke still being finished goes in first.
+        Surface.Tool?.Flush();
 
         if (Surface.IsPickingColor && e.Key == Key.Escape)
         {

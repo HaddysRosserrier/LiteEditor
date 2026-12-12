@@ -47,6 +47,8 @@ public sealed class EditorSurface : FrameworkElement
 
     // The rulers and pointer marker are separate layers, so moving the mouse does not redraw the photos.
     private readonly DrawingVisual _rulers = new();
+    // What the tool draws, such as a stroke being painted, so that it can change without redrawing everything under it.
+    private readonly DrawingVisual _tool = new();
     private readonly DrawingVisual _marker = new();
 
     private readonly DispatcherTimer _sharpenTimer;
@@ -66,9 +68,16 @@ public sealed class EditorSurface : FrameworkElement
         Focusable = true;
         ClipToBounds = true;
         FocusVisualStyle = null;
+        AddVisualChild(_tool);
         AddVisualChild(_rulers);
         AddVisualChild(_marker);
         RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
+
+        // A pen tablet draws at once: Windows would otherwise wait to see whether the pen is held
+        // down for a right-click or flicked for a gesture, and show a ripple at each tap.
+        Stylus.SetIsPressAndHoldEnabled(this, false);
+        Stylus.SetIsFlicksEnabled(this, false);
+        Stylus.SetIsTapFeedbackEnabled(this, false);
 
         // Large photos are drawn with fast scaling while things move, then sharply once they stop.
         _sharpenTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(200) };
@@ -92,9 +101,9 @@ public sealed class EditorSurface : FrameworkElement
         set => SetValue(ShowRulersProperty, value);
     }
 
-    protected override int VisualChildrenCount => 2;
+    protected override int VisualChildrenCount => 3;
 
-    protected override Visual GetVisualChild(int index) => index == 0 ? _rulers : _marker;
+    protected override Visual GetVisualChild(int index) => index switch { 0 => _tool, 1 => _rulers, _ => _marker };
 
     private bool RulersVisible => ShowRulers && Document != null;
 
@@ -136,7 +145,13 @@ public sealed class EditorSurface : FrameworkElement
         ToolChanged?.Invoke(this, EventArgs.Empty);
     }
 
-    private void OnToolChanged(object? sender, EventArgs e) => InvalidateVisual();
+    private void OnToolChanged(object? sender, EventArgs e) => DrawTool();
+
+    private void DrawTool()
+    {
+        using var dc = _tool.RenderOpen();
+        if (Document != null && Tool is { IsValid: true } tool) tool.Draw(dc, ToolMatrix(tool));
+    }
 
     // ---- Picking colours ----
 
@@ -255,6 +270,7 @@ public sealed class EditorSurface : FrameworkElement
         dc.DrawRectangle(WorkspaceBrush, null, new Rect(RenderSize));
         if (Document is not { } d)
         {
+            DrawTool();
             DrawRulers();
             return;
         }
@@ -288,8 +304,8 @@ public sealed class EditorSurface : FrameworkElement
             foreach (var guide in d.State.Guides) DrawLine(dc, GuidePen, guide);
         if (_snapX is { } x) DrawLine(dc, SnapPen, new Guide(true, x));
         if (_snapY is { } y) DrawLine(dc, SnapPen, new Guide(false, y));
-        if (Tool is { IsValid: true } tool) tool.Draw(dc, ToolMatrix(tool));
-        else if (Framed(d) is { } selected) DrawSelection(dc, selected);
+        if (Tool is not { IsValid: true } && Framed(d) is { } selected) DrawSelection(dc, selected);
+        DrawTool();
         DrawRulers();
 
         Dispatcher.BeginInvoke(() => ViewChanged?.Invoke(this, EventArgs.Empty));
@@ -405,7 +421,53 @@ public sealed class EditorSurface : FrameworkElement
         var point = e.GetPosition(this);
         _pointer = point;
         if (_drag == DragMode.None) Cursor = CursorAt(point);
+        // A pen tablet's moves already came, every one of them, through OnStylusMove.
+        else if (_drag == DragMode.Tool && e.StylusDevice != null) { }
+        else if (_drag == DragMode.Tool) QueueMoves([point]);
         else PointerMove(point, Keyboard.Modifiers.HasFlag(ModifierKeys.Shift), !Keyboard.Modifiers.HasFlag(ModifierKeys.Control));
+        DrawMarker();
+    }
+
+    // Moves for the tool, collected as they come and handed over together once for each frame,
+    // so that taking in the next move never waits for the work the last ones caused.
+    private readonly List<Point> _moves = [];
+    private bool _movesQueued;
+
+    private void QueueMoves(IEnumerable<Point> points)
+    {
+        _moves.AddRange(points);
+        if (_movesQueued) return;
+        _movesQueued = true;
+        CompositionTarget.Rendering += HandOverMoves;
+    }
+
+    private void HandOverMoves(object? sender, EventArgs e) => HandOverMoves();
+
+    /// <summary>Gives the tool every move collected since the last frame.</summary>
+    private void HandOverMoves()
+    {
+        if (_movesQueued) CompositionTarget.Rendering -= HandOverMoves;
+        _movesQueued = false;
+        if (_moves.Count == 0) return;
+        Point[] moves = [.. _moves];
+        _moves.Clear();
+        if (_drag == DragMode.Tool && Tool is { IsValid: true } tool)
+            tool.PointerMoves(moves, ToolMatrix(tool), Keyboard.Modifiers & ModifierKeys.Shift);
+    }
+
+    /// <summary>
+    /// A pen tablet reports many more positions than reach the mouse events, which skip the ones
+    /// in between. Drawing with all of them keeps quick curves round instead of choppy.
+    /// </summary>
+    protected override void OnStylusMove(StylusEventArgs e)
+    {
+        if (_drag != DragMode.Tool || e.InAir || Tool is not { IsValid: true }) return;
+        var points = e.GetStylusPoints(this);
+        if (points.Count == 0) return;
+        var screen = new Point[points.Count];
+        for (var i = 0; i < screen.Length; i++) screen[i] = (Point)points[i];
+        QueueMoves(screen);
+        _pointer = screen[^1];
         DrawMarker();
     }
 
@@ -443,6 +505,9 @@ public sealed class EditorSurface : FrameworkElement
         if (_drag != DragMode.None) return;
         _dragStart = point;
         var onRuler = RulersVisible && (point.X < Rulers.Thickness || point.Y < Rulers.Thickness);
+
+        // Colours are picked from the document, which must have every finished stroke in it.
+        if (_picking != null || modifiers.HasFlag(ModifierKeys.Alt)) Tool?.Flush();
 
         if (_picking != null)
         {
@@ -600,6 +665,9 @@ public sealed class EditorSurface : FrameworkElement
     private void EndDrag(bool commit, CanvasDocument? document)
     {
         if (_drag == DragMode.None) return;
+        // The last moves of a stroke still belong to it; a cancelled one does not need them.
+        if (commit) HandOverMoves();
+        else _moves.Clear();
         var wasTool = _drag == DragMode.Tool;
         var wasEdit = _drag != DragMode.Pan && !wasTool;
         (_drag, _dragLayer, _stateWithoutGuide) = (DragMode.None, null, null);

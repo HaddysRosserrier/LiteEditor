@@ -166,6 +166,28 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         public required WriteableBitmap Display;
     }
 
+    // Painting runs on another thread, one step after another in the order they were asked for, so
+    // that the pen is never held up: points keep coming in while earlier ones are still being painted.
+    // Everything a stroke paints with (the canvas pixels, _dirty, _shown, _lastDab and the rest
+    // below) is only touched by those steps, or under _paintLock.
+    private readonly object _paintLock = new();
+    private Task _painting = Task.CompletedTask;
+    private double _radius; // fixed for a stroke, so that painting need not read the document
+    private Int32Rect _unapplied = Int32Rect.Empty; // finished strokes whose patches are not in the mask yet
+    private bool _uploading;
+
+    /// <summary>Runs a painting step after the ones before it, on another thread.</summary>
+    private Task Paint(Work canvas, Action<Work> step)
+    {
+        var task = _painting.ContinueWith(_ =>
+        {
+            lock (_paintLock) step(canvas);
+        }, TaskScheduler.Default);
+        _painting = task;
+        StartUploading();
+        return task;
+    }
+
     public override bool PointerDown(Point screen, Matrix toScreen, ModifierKeys modifiers, int clickCount)
     {
         var p = ToPixels(screen, toScreen);
@@ -186,57 +208,72 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         Message = null;
         var canvas = _work = Prepare();
         if (Mode == BrushMode.Clone) _offset ??= _source - p;
-        _carriedSide = 0;
         _stroking = true;
-        _lastDab = canvas.CanvasToPixels.Transform(p);
-        _painted.Clear();
-        _travelled = 0;
-        if (_along.Length != canvas.Pixels.Length) _along = new float[canvas.Pixels.Length];
-        if (Mode == BrushMode.Paint) PaintAlong(canvas, _lastDab, _lastDab);
-        else if (Mode == BrushMode.Spray) StartSpraying(canvas);
-        else Dab(canvas, _lastDab);
-        Show(canvas);
+        _radius = Radius(canvas);
+        var start = canvas.CanvasToPixels.Transform(p);
+        var mode = Mode;
+        Paint(canvas, c =>
+        {
+            _carriedSide = 0;
+            _lastDab = start;
+            _painted.Clear();
+            _travelled = 0;
+            if (_along.Length != c.Pixels.Length) _along = new float[c.Pixels.Length];
+            if (mode == BrushMode.Paint) PaintAlong(c, start, start);
+            else if (mode == BrushMode.Spray) Spray(c, start, 1);
+            else Dab(c, start);
+        });
+        if (mode == BrushMode.Spray) StartSpraying();
         RaiseChanged();
         return true;
     }
 
-    public override void PointerMove(Point screen, Matrix toScreen, ModifierKeys modifiers)
+    public override void PointerMove(Point screen, Matrix toScreen, ModifierKeys modifiers) =>
+        PointerMoves([screen], toScreen, modifiers);
+
+    /// <summary>Hands every position to the painting thread and returns at once.</summary>
+    public override void PointerMoves(IReadOnlyList<Point> screen, Matrix toScreen, ModifierKeys modifiers)
     {
-        if (!_stroking || _work is not { } canvas) return;
-        var p = canvas.CanvasToPixels.Transform(ToPixels(screen, toScreen));
+        if (!_stroking || _work is not { } canvas || screen.Count == 0) return;
+        var points = new Point[screen.Count];
+        for (var i = 0; i < points.Length; i++) points[i] = canvas.CanvasToPixels.Transform(ToPixels(screen[i], toScreen));
+        Paint(canvas, c =>
+        {
+            foreach (var p in points) MoveTo(c, p);
+        });
+    }
+
+    /// <summary>Returns false when the brush has not moved far enough to do anything.</summary>
+    private bool MoveTo(Work canvas, Point p)
+    {
         if (Mode == BrushMode.Paint)
         {
-            if ((p - _lastDab).Length < 0.5) return;
+            if ((p - _lastDab).Length < 0.5) return false;
             PaintAlong(canvas, _lastDab, p);
             _lastDab = p;
-            Show(canvas);
-            RaiseChanged();
-            return;
+            return true;
         }
         if (Mode == BrushMode.Spray)
         {
             // Moving quickly leaves a thin trail of specks, as a real spray can does.
-            var r = Radius(canvas);
+            var r = _radius;
             var gap = p - _lastDab;
             var passes = (int)(gap.Length / r);
             for (var k = 1; k <= passes; k++) Spray(canvas, _lastDab + gap * k / passes, 0.3);
             _lastDab = p;
-            Show(canvas);
-            RaiseChanged();
-            return;
+            return true;
         }
-        var spacing = Math.Max(1, Radius(canvas) / 4);
+        var spacing = Math.Max(1, _radius / 4);
         var travel = p - _lastDab;
         var steps = (int)(travel.Length / spacing);
-        if (steps == 0) return;
+        if (steps == 0) return false;
         travel *= spacing / travel.Length;
         for (var i = 0; i < steps; i++)
         {
             _lastDab += travel;
             Dab(canvas, _lastDab);
         }
-        Show(canvas);
-        RaiseChanged();
+        return true;
     }
 
     public override void PointerUp(bool cancelled)
@@ -244,38 +281,144 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         if (!_stroking || _work is not { } canvas) return;
         _stroking = false;
         _sprayTimer?.Stop();
+
+        // Finished on the painting thread after the stroke's last points. The patch is then made on
+        // yet another thread, so that the next stroke can be painted while it is compressed.
+        var gradient = PaintsGradient && !cancelled;
+        var color = Color;
+        Func<int, Color>? paint = !UsesColor ? null : gradient ? GradientAt : _ => color;
+        PatchInput? input = null;
+        var finished = Paint(canvas, c => input = Finish(c, cancelled, gradient, paint));
+        if (!cancelled)
+        {
+            var job = finished.ContinueWith(done =>
+            {
+                if (input == null) return null;
+                var patch = MakePatch(input);
+                _ = patch?.Image; // made now, rather than when it is first drawn
+                return patch;
+            }, TaskScheduler.Default);
+            _pending.Enqueue(new Pending(canvas, job));
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            job.ContinueWith(_ => dispatcher.BeginInvoke(ApplyFinished), TaskScheduler.Default);
+        }
+        RaiseChanged();
+    }
+
+    /// <summary>
+    /// Ends a stroke on the painting thread: undoes it, or keeps it as what the canvas now shows for
+    /// the next stroke. Returns a copy of what it changed, or null.
+    /// </summary>
+    private PatchInput? Finish(Work canvas, bool cancelled, bool gradient, Func<int, Color>? paint)
+    {
         var dirty = _dirty;
         _dirty = Int32Rect.Empty;
-        if (dirty.IsEmpty) return;
+        if (dirty.IsEmpty) return null;
 
-        if (PaintsGradient && !cancelled) BlendGradient(canvas);
-        Func<int, Color>? paint = !UsesColor ? null : PaintsGradient ? GradientAt : _ => Color;
-        var patch = cancelled ? null : MakePatch(canvas, dirty, paint);
+        if (gradient) BlendGradient(canvas);
+        var input = cancelled ? null : PatchInput.From(canvas, dirty, paint);
         _painted.Clear();
         for (var y = dirty.Y; y < dirty.Y + dirty.Height; y++)
         {
             var row = y * canvas.Width + dirty.X;
             canvas.Cover.AsSpan(row, dirty.Width).Clear();
-            // Undone, or kept as what the canvas now shows for the next stroke.
-            if (patch == null) Array.Copy(canvas.Before, row, canvas.Pixels, row, dirty.Width);
+            if (cancelled) Array.Copy(canvas.Before, row, canvas.Pixels, row, dirty.Width);
             else Array.Copy(canvas.Pixels, row, canvas.Before, row, dirty.Width);
         }
-        canvas.Display.WritePixels(dirty, canvas.Pixels, canvas.Width * 4, dirty.X, dirty.Y);
+        _shown = Union(_shown, dirty);
+        // Still shown from the canvas above until its patch is part of the mask.
+        if (input != null) _unapplied = Union(_unapplied, dirty);
+        return input;
+    }
 
-        if (patch != null)
+    /// <summary>Copies what has been painted to the screen, once for each frame, while painting goes on.</summary>
+    private void StartUploading()
+    {
+        if (_uploading) return;
+        _uploading = true;
+        CompositionTarget.Rendering += Upload;
+    }
+
+    private void Upload(object? sender, EventArgs e)
+    {
+        var shown = false;
+        if (_work is { } canvas)
+            lock (_paintLock) shown = Show(canvas);
+        if (shown) RaiseChanged();
+        if (_stroking || !_painting.IsCompleted || shown) return;
+        CompositionTarget.Rendering -= Upload;
+        _uploading = false;
+    }
+
+    /// <summary>A finished stroke whose patch is still being made.</summary>
+    private sealed record Pending(Work Canvas, Task<ImagePatch?> Job);
+
+    private readonly Queue<Pending> _pending = new();
+
+    /// <summary>Adds the patches that are ready to the mask layer, in the order they were painted.</summary>
+    private void ApplyFinished()
+    {
+        var applied = false;
+        while (_pending.TryPeek(out var next) && next.Job.IsCompleted)
         {
-            var state = Document.State;
-            var mask = canvas.IsNew ? canvas.NewMask : state.Layers.Find(l => l.Id == canvas.MaskId) as DrawingLayer;
-            if (mask != null)
-            {
-                var changed = mask.WithFill(patch) with { Hidden = false };
-                Document.Apply(canvas.IsNew ? state with { Layers = state.Layers.Add(changed) } : Document.WithLayer(changed));
-                Document.Select(changed);
-                canvas.IsNew = false;
-                canvas.State = Document.State;
-            }
+            _pending.Dequeue();
+            Apply(next);
+            applied = true;
         }
+        if (!applied) return;
+        if (_pending.Count == 0)
+            lock (_paintLock) _unapplied = Int32Rect.Empty;
         RaiseChanged();
+    }
+
+    /// <summary>
+    /// Waits for all painting and for every stroke still being made into a patch, and adds them to
+    /// the mask layer.
+    /// </summary>
+    public override void Flush()
+    {
+        if (_painting.IsCompleted && _pending.Count == 0) return;
+        _painting.Wait();
+        if (_work is { } canvas)
+            lock (_paintLock) Show(canvas);
+        while (_pending.TryDequeue(out var next)) Apply(next);
+        lock (_paintLock) _unapplied = Int32Rect.Empty;
+        RaiseChanged();
+    }
+
+    private void Apply(Pending finished)
+    {
+        if (finished.Job.Result is not { } patch) return;
+        var canvas = finished.Canvas;
+        var state = Document.State;
+        var mask = canvas.IsNew ? canvas.NewMask : state.Layers.Find(l => l.Id == canvas.MaskId) as DrawingLayer;
+        if (mask == null) return;
+        var changed = mask.WithFill(patch) with { Hidden = false };
+        Document.Apply(canvas.IsNew ? state with { Layers = state.Layers.Add(changed) } : Document.WithLayer(changed));
+        Document.Select(changed);
+        canvas.IsNew = false;
+        // The canvas being painted already shows this stroke, so it stays in use.
+        if (ReferenceEquals(canvas.State, state)) canvas.State = Document.State;
+    }
+
+    public override void OnDocumentEdited() => WarmUp();
+
+    private bool _warming, _closed;
+
+    /// <summary>
+    /// Gets the canvas ready while nothing else is going on, so that the first stroke after a change
+    /// starts at once instead of waiting for the whole canvas to be rendered.
+    /// </summary>
+    private void WarmUp()
+    {
+        if (_warming || _closed) return;
+        _warming = true;
+        Dispatcher.CurrentDispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+        {
+            _warming = false;
+            if (_closed || _stroking || _pending.Count > 0 || !_painting.IsCompleted) return;
+            _work = Prepare();
+        });
     }
 
     /// <summary>The canvas to work on, rendered again only when something has changed since the last stroke.</summary>
@@ -336,7 +479,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
 
     private void Dab(Work canvas, Point center)
     {
-        var r = Radius(canvas);
+        var r = _radius;
         int left = Math.Max(0, (int)Math.Floor(center.X - r)), right = Math.Min(canvas.Width - 1, (int)Math.Ceiling(center.X + r));
         int top = Math.Max(0, (int)Math.Floor(center.Y - r)), bottom = Math.Min(canvas.Height - 1, (int)Math.Ceiling(center.Y + r));
         if (left > right || top > bottom) return;
@@ -406,7 +549,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     /// </summary>
     private void PaintAlong(Work canvas, Point from, Point to)
     {
-        var r = Radius(canvas);
+        var r = _radius;
         int left = Math.Max(0, (int)Math.Floor(Math.Min(from.X, to.X) - r)), right = Math.Min(canvas.Width - 1, (int)Math.Ceiling(Math.Max(from.X, to.X) + r));
         int top = Math.Max(0, (int)Math.Floor(Math.Min(from.Y, to.Y) - r)), bottom = Math.Min(canvas.Height - 1, (int)Math.Ceiling(Math.Max(from.Y, to.Y) + r));
         if (left > right || top > bottom) return;
@@ -464,14 +607,12 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
             canvas.Pixels[i] = Pack(d);
         }
         _shown = Union(_shown, _dirty);
-        Show(canvas);
     }
 
     private Color GradientAt(int pixel) => PenStroke.Blend(Color, Color2, _travelled == 0 ? 0 : Math.Clamp(_along[pixel] / _travelled, 0, 1));
 
-    private void StartSpraying(Work canvas)
+    private void StartSpraying()
     {
-        Spray(canvas, _lastDab, 1);
         _sprayTimer ??= new DispatcherTimer(TimeSpan.FromMilliseconds(30), DispatcherPriority.Input, (_, _) =>
         {
             if (!_stroking || _work is not { } work || Mode != BrushMode.Spray)
@@ -479,9 +620,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
                 _sprayTimer?.Stop();
                 return;
             }
-            Spray(work, _lastDab, 1);
-            Show(work);
-            RaiseChanged();
+            Paint(work, c => Spray(c, _lastDab, 1));
         }, Dispatcher.CurrentDispatcher);
         _sprayTimer.Start();
     }
@@ -493,7 +632,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     /// <param name="amount">The part of a full puff: less as the can is swept along.</param>
     private void Spray(Work canvas, Point center, double amount)
     {
-        var r = Radius(canvas);
+        var r = _radius;
         var speck = Math.Max(0.6, r * 0.035);
         var count = (int)Math.Ceiling(amount * (6 + 90 * Strength) * Math.Min(1, r / 6));
         Span<float> paint = [Color.B, Color.G, Color.R, 255];
@@ -527,11 +666,13 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         }
     }
 
-    private void Show(Work canvas)
+    /// <summary>Copies what changed to the screen. Call under <see cref="_paintLock"/>, on the UI thread.</summary>
+    private bool Show(Work canvas)
     {
-        if (_shown.IsEmpty) return;
+        if (_shown.IsEmpty) return false;
         canvas.Display.WritePixels(_shown, canvas.Pixels, canvas.Width * 4, _shown.X, _shown.Y);
         _shown = Int32Rect.Empty;
+        return true;
     }
 
     /// <summary>
@@ -539,37 +680,39 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     /// old ones. Its edge fades out as far as the colours allow, so it blends in. Paint is kept as
     /// the paint alone, so it stays the same whatever is underneath. Null if nothing changed.
     /// </summary>
-    private static ImagePatch? MakePatch(Work canvas, Int32Rect dirty, Func<int, Color>? paint)
+    private static ImagePatch? MakePatch(PatchInput input)
     {
-        var patch = new uint[dirty.Width * dirty.Height];
+        var (width, height) = (input.Width, input.Height);
+        var patch = new uint[width * height];
         var changed = false;
         Span<float> n = stackalloc float[4], o = stackalloc float[4];
-        for (var y = 0; y < dirty.Height; y++)
-            for (var x = 0; x < dirty.Width; x++)
+        for (var y = 0; y < height; y++)
+            for (var x = 0; x < width; x++)
             {
-                var i = (dirty.Y + y) * canvas.Width + dirty.X + x;
-                if (canvas.Cover[i] == 0) continue;
-                if (paint != null)
+                var i = y * width + x;
+                var cover = input.Cover[i];
+                if (cover == 0) continue;
+                if (input.Paint is { } paint)
                 {
-                    var c = paint(i);
-                    var a = canvas.Cover[i] / 255f * c.A / 255f;
+                    var c = paint[i];
+                    var a = cover / 255f * c.A / 255f;
                     if (a <= 0) continue;
                     changed = true;
-                    patch[y * dirty.Width + x] = Pack([c.B * a, c.G * a, c.R * a, 255 * a]);
+                    patch[i] = Pack([c.B * a, c.G * a, c.R * a, 255 * a]);
                     continue;
                 }
-                var (now, old) = (canvas.Pixels[i], canvas.Before[i]);
+                var (now, old) = (input.Now[i], input.Old[i]);
                 changed |= now != old;
                 if (now >> 24 != 255 || old >> 24 != 255)
                 {
-                    patch[y * dirty.Width + x] = now; // over transparency: just the new pixel
+                    patch[i] = now; // over transparency: just the new pixel
                     continue;
                 }
 
                 // The least opacity with which some colour over the old one gives the new one.
                 Unpack(now, n);
                 Unpack(old, o);
-                var alpha = canvas.Cover[i] / 255f;
+                var alpha = cover / 255f;
                 for (var ch = 0; ch < 3; ch++)
                 {
                     if (n[ch] > o[ch]) alpha = Math.Max(alpha, (n[ch] - o[ch]) / (255 - o[ch]));
@@ -577,14 +720,47 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
                 }
                 for (var ch = 0; ch < 3; ch++) n[ch] = Math.Clamp(n[ch] - o[ch] * (1 - alpha), 0, alpha * 255);
                 n[3] = alpha * 255;
-                patch[y * dirty.Width + x] = Pack(n);
+                patch[i] = Pack(n);
             }
-        if (!changed) return null;
+        return changed ? ImagePatch.FromPixels(patch, width, height, input.Area) : null;
+    }
 
-        var area = new Rect(
-            canvas.Area.X + dirty.X / canvas.Resolution, canvas.Area.Y + dirty.Y / canvas.Resolution,
-            dirty.Width / canvas.Resolution, dirty.Height / canvas.Resolution);
-        return ImagePatch.FromPixels(patch, dirty.Width, dirty.Height, area);
+    /// <summary>
+    /// A copy of what a stroke changed, all that <see cref="MakePatch"/> needs, so that it can work on
+    /// another thread while the canvas is painted on again.
+    /// </summary>
+    private sealed class PatchInput
+    {
+        public required int Width, Height;
+        public required byte[] Cover;
+        public required uint[] Now, Old;
+        public required Color[]? Paint; // the paint at each pixel, or null when the brush moves colours
+        public required Rect Area; // in drawing coordinates
+
+        public static PatchInput From(Work canvas, Int32Rect dirty, Func<int, Color>? paint)
+        {
+            var (width, height) = (dirty.Width, dirty.Height);
+            var input = new PatchInput
+            {
+                Width = width, Height = height,
+                Cover = new byte[width * height], Now = new uint[width * height], Old = new uint[width * height],
+                Paint = paint == null ? null : new Color[width * height],
+                Area = new Rect(
+                    canvas.Area.X + dirty.X / canvas.Resolution, canvas.Area.Y + dirty.Y / canvas.Resolution,
+                    width / canvas.Resolution, height / canvas.Resolution),
+            };
+            for (var y = 0; y < height; y++)
+            {
+                var row = (dirty.Y + y) * canvas.Width + dirty.X;
+                Array.Copy(canvas.Cover, row, input.Cover, y * width, width);
+                Array.Copy(canvas.Pixels, row, input.Now, y * width, width);
+                Array.Copy(canvas.Before, row, input.Old, y * width, width);
+                if (input.Paint == null) continue;
+                for (var x = 0; x < width; x++)
+                    if (canvas.Cover[row + x] != 0) input.Paint[y * width + x] = paint!(row + x);
+            }
+            return input;
+        }
     }
 
     private static void Unpack(uint p, Span<float> c)
@@ -616,17 +792,24 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         // Never left spraying on its own.
         if (_stroking) PointerUp(cancelled: !apply);
         _sprayTimer?.Stop();
+        Flush();
+        _closed = true;
+        if (_uploading) CompositionTarget.Rendering -= Upload;
+        _uploading = false;
     }
 
     public override void Draw(DrawingContext dc, Matrix toScreen)
     {
-        // The stroke in progress. Once it is finished, it is part of the mask layer.
-        if (!_stroking || _work is not { } canvas || _dirty.IsEmpty) return;
+        // The stroke in progress, and finished strokes until their patches are part of the mask layer.
+        if (_work is not { } canvas) return;
+        Int32Rect area;
+        lock (_paintLock) area = Union(_dirty, _unapplied);
+        if (area.IsEmpty) return;
         var m = canvas.CanvasToPixels;
         m.Invert();
         m.Append(toScreen);
         dc.PushTransform(new MatrixTransform(m));
-        dc.PushClip(new RectangleGeometry(new Rect(_dirty.X, _dirty.Y, _dirty.Width, _dirty.Height)));
+        dc.PushClip(new RectangleGeometry(new Rect(area.X, area.Y, area.Width, area.Height)));
         dc.DrawImage(canvas.Display, new Rect(0, 0, canvas.Width, canvas.Height));
         dc.Pop();
         dc.Pop();

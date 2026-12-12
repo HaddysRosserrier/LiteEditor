@@ -95,15 +95,26 @@ public sealed record PenStroke(Point[] Points, Color Color, double Width, Color?
         (byte)Math.Round(a.A + (b.A - a.A) * t), (byte)Math.Round(a.R + (b.R - a.R) * t),
         (byte)Math.Round(a.G + (b.G - a.G) * t), (byte)Math.Round(a.B + (b.B - a.B) * t));
 
-    public Rect Bounds
+    // Also worked out once per line: erasing asks for it again and again.
+    private static readonly ConditionalWeakTable<PenStroke, StrongBox<Rect>> BoundsOf = [];
+
+    public Rect Bounds => BoundsOf.GetValue(this, s => new StrongBox<Rect>(s.MeasureBounds())).Value;
+
+    private Rect MeasureBounds()
     {
-        get
-        {
-            double left = double.MaxValue, top = double.MaxValue, right = double.MinValue, bottom = double.MinValue;
-            foreach (var p in Points)
-                (left, top, right, bottom) = (Math.Min(left, p.X), Math.Min(top, p.Y), Math.Max(right, p.X), Math.Max(bottom, p.Y));
-            return new Rect(left - Width / 2, top - Width / 2, right - left + Width, bottom - top + Width);
-        }
+        double left = double.MaxValue, top = double.MaxValue, right = double.MinValue, bottom = double.MinValue;
+        foreach (var p in Points)
+            (left, top, right, bottom) = (Math.Min(left, p.X), Math.Min(top, p.Y), Math.Max(right, p.X), Math.Max(bottom, p.Y));
+        return new Rect(left - Width / 2, top - Width / 2, right - left + Width, bottom - top + Width);
+    }
+
+    /// <summary>True if the line passes within <paramref name="reach"/> of its edge from a point.</summary>
+    public bool IsWithin(Point p, double reach)
+    {
+        // Most lines are nowhere near, which their bounds tell without going through every point.
+        var near = Bounds;
+        near.Inflate(reach, reach);
+        return near.Contains(p) && DistanceTo(p) <= Width / 2 + reach;
     }
 
     public double DistanceTo(Point p)
@@ -190,9 +201,14 @@ public abstract class AreaItem(Rect area)
         {
             lock (_lock)
             {
-                if (_alpha != null && _alpha.TryGetTarget(out var alpha)) return alpha;
+                if (_alpha != null && _alpha.TryGetTarget(out var alpha))
+                {
+                    RecentlyUsed.Keep(alpha, alpha.Length);
+                    return alpha;
+                }
                 alpha = CreateAlpha();
                 _alpha = new WeakReference<byte[]>(alpha);
+                RecentlyUsed.Keep(alpha, alpha.Length);
                 return alpha;
             }
         }
@@ -205,10 +221,15 @@ public abstract class AreaItem(Rect area)
         {
             lock (_lock)
             {
-                if (_image != null && _image.TryGetTarget(out var image)) return image;
+                if (_image != null && _image.TryGetTarget(out var image))
+                {
+                    RecentlyUsed.Keep(image, PixelWidth * PixelHeight * 4L);
+                    return image;
+                }
                 image = CreateImage();
                 image.Freeze();
                 _image = new WeakReference<BitmapSource>(image);
+                RecentlyUsed.Keep(image, PixelWidth * PixelHeight * 4L);
                 return image;
             }
         }
@@ -216,6 +237,46 @@ public abstract class AreaItem(Rect area)
 
     protected abstract byte[] CreateAlpha();
     protected abstract BitmapSource CreateImage();
+}
+
+/// <summary>
+/// Holds on to the images and masks used most recently, up to a fixed amount of memory. They are
+/// otherwise only weakly kept, and without this, memory pressure, as when erasing across many
+/// brush strokes, would throw them away and have them decoded again at every step.
+/// </summary>
+internal static class RecentlyUsed
+{
+    private const long Budget = 512L * 1024 * 1024;
+
+    private static readonly object Lock = new();
+    private static readonly LinkedList<(object Item, long Bytes)> Order = new();
+    private static readonly Dictionary<object, LinkedListNode<(object Item, long Bytes)>> Nodes = new(ReferenceEqualityComparer.Instance);
+    private static long _bytes;
+
+    public static void Keep(object item, long bytes)
+    {
+        lock (Lock)
+        {
+            if (Nodes.TryGetValue(item, out var node))
+            {
+                if (node != Order.First)
+                {
+                    Order.Remove(node);
+                    Order.AddFirst(node);
+                }
+                return;
+            }
+            Nodes[item] = Order.AddFirst((item, bytes));
+            _bytes += bytes;
+            // The newest always stays, even if it alone is over the budget.
+            while (_bytes > Budget && Order.Last is { } oldest && oldest != Order.First)
+            {
+                Order.RemoveLast();
+                Nodes.Remove(oldest.Value.Item);
+                _bytes -= oldest.Value.Bytes;
+            }
+        }
+    }
 }
 
 /// <summary>
@@ -402,7 +463,7 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
     {
         var p = ToDrawing(canvasPoint);
         var reach = canvasReach / Scale;
-        var strokes = Strokes.RemoveAll(s => s.DistanceTo(p) <= s.Width / 2 + reach);
+        var strokes = Strokes.RemoveAll(s => s.IsWithin(p, reach));
         var fills = Fills.RemoveAll(f => f.Covers(p));
         return strokes.Count == Strokes.Count && fills.Count == Fills.Count ? this : Rebuilt(strokes, fills);
     }

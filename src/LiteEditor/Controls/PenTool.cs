@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -110,11 +111,7 @@ public sealed class PenTool(CanvasDocument document) : EditorTool(document), ICo
         var p = ToPixels(screen, toScreen);
         if (_erasingNow)
         {
-            // Every step along the way, so a quick swipe cannot jump over a line.
-            var step = EraserReach / _zoom;
-            var travel = p - _erasedAt;
-            var steps = Math.Max(1, (int)Math.Ceiling(travel.Length / step));
-            for (var i = 1; i <= steps; i++) EraseAt(_erasedAt + travel * i / steps);
+            EraseAlong([p]);
             return;
         }
         if (_line is not { } line) return;
@@ -123,6 +120,29 @@ public sealed class PenTool(CanvasDocument document) : EditorTool(document), ICo
         else if ((p - line[^1]).Length * _zoom >= 1.5) line.Add(p);
         else return;
         RaiseChanged();
+    }
+
+    /// <summary>Adds every position, then redraws once.</summary>
+    public override void PointerMoves(IReadOnlyList<Point> screen, Matrix toScreen, ModifierKeys modifiers)
+    {
+        if (_erasingNow)
+        {
+            EraseAlong([.. screen.Select(point => ToPixels(point, toScreen))]);
+            return;
+        }
+        if (_line == null || modifiers.HasFlag(ModifierKeys.Shift))
+        {
+            base.PointerMoves(screen, toScreen, modifiers);
+            return;
+        }
+        var line = _line;
+        var count = line.Count;
+        foreach (var point in screen)
+        {
+            var p = ToPixels(point, toScreen);
+            if ((p - line[^1]).Length * _zoom >= 1.5) line.Add(p);
+        }
+        if (line.Count != count) RaiseChanged();
     }
 
     public override void PointerUp(bool cancelled)
@@ -157,6 +177,32 @@ public sealed class PenTool(CanvasDocument document) : EditorTool(document), ICo
     {
         _erasedAt = p;
         var layers = Document.State.Layers;
+        var changed = Erased(layers, p);
+        if (changed != layers) Document.Preview(Document.State with { Layers = changed });
+    }
+
+    /// <summary>
+    /// Erases along the way to each point in turn, then shows the result once: showing every step
+    /// would refresh the whole window many times over, and a long swipe over many lines would lag.
+    /// </summary>
+    private void EraseAlong(IReadOnlyList<Point> points)
+    {
+        var layers = Document.State.Layers;
+        var changed = layers;
+        var step = EraserReach / _zoom;
+        foreach (var p in points)
+        {
+            // Every step along the way, so a quick swipe cannot jump over a line.
+            var travel = p - _erasedAt;
+            var steps = Math.Max(1, (int)Math.Ceiling(travel.Length / step));
+            for (var i = 1; i <= steps; i++) changed = Erased(changed, _erasedAt + travel * i / steps);
+            _erasedAt = p;
+        }
+        if (changed != layers) Document.Preview(Document.State with { Layers = changed });
+    }
+
+    private ImmutableList<Layer> Erased(ImmutableList<Layer> layers, Point p)
+    {
         var changed = layers;
         for (var i = layers.Count - 1; i >= 0; i--)
         {
@@ -166,7 +212,7 @@ public sealed class PenTool(CanvasDocument document) : EditorTool(document), ICo
             if (erased == drawing) continue;
             changed = erased == null ? changed.RemoveAt(i) : changed.SetItem(i, erased);
         }
-        if (changed != layers) Document.Preview(Document.State with { Layers = changed });
+        return changed;
     }
 
     /// <summary>Leaves out points that hardly change the line's course, so files stay small.</summary>

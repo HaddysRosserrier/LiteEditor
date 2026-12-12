@@ -44,6 +44,15 @@ public abstract class EditorTool(CanvasDocument document)
 
     public virtual void PointerMove(Point screen, Matrix toScreen, ModifierKeys modifiers) { }
 
+    /// <summary>
+    /// Several positions at once, oldest first, such as everything a pen tablet reported since the
+    /// last move. Tools that redraw a lot can override it to redraw once for all of them.
+    /// </summary>
+    public virtual void PointerMoves(IReadOnlyList<Point> screen, Matrix toScreen, ModifierKeys modifiers)
+    {
+        foreach (var point in screen) PointerMove(point, toScreen, modifiers);
+    }
+
     public virtual void PointerUp(bool cancelled) { }
 
     public abstract Cursor CursorAt(Point screen, Matrix toScreen);
@@ -53,6 +62,12 @@ public abstract class EditorTool(CanvasDocument document)
 
     /// <summary>Called after the document has changed for any reason, including undo.</summary>
     public virtual void OnDocumentEdited() { }
+
+    /// <summary>
+    /// Finishes anything the tool is still doing in the background and puts it into the document.
+    /// Called before anything else reads or changes the document, such as undo or saving.
+    /// </summary>
+    public virtual void Flush() { }
 
     /// <summary>Called once, when the tool is put away.</summary>
     public virtual void Close(bool apply) { }

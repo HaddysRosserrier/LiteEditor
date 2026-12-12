@@ -27,4 +27,9 @@
     <InternalsVisibleTo Include="LiteEditor.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Pen tablets through Windows' newer pointer input, which reports the pen sooner and more smoothly. -->
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.EnablePointerSupport" Value="true" />
+  </ItemGroup>
+
 </Project>
