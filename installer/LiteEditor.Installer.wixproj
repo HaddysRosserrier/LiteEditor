@@ -13,7 +13,7 @@
     <Platform>x64</Platform>
     <InstallerPlatform>x64</InstallerPlatform>
     <!-- Keeps the two builds apart, so that one does not reuse the other's files. -->
-    <BaseIntermediateOutputPath>obj\net$(DotNet)\</BaseIntermediateOutputPath>
+    <IntermediateOutputPath>obj\$(Platform)\$(Configuration)\net$(DotNet)\</IntermediateOutputPath>
     <!-- Warns about replacing the same version, which Package.wxs allows on purpose. -->
     <SuppressIces>ICE61</SuppressIces>
     <AppDir>$(MSBuildThisFileDirectory)obj\app-net$(DotNet)\</AppDir>

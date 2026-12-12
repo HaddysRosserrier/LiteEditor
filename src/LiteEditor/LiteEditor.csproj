@@ -3,7 +3,9 @@
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <!-- Built for .NET 9, 10 and 11. Pick one with -f, e.g. dotnet run -f net10.0-windows. -->
-    <TargetFrameworks>net9.0-windows;net10.0-windows;net11.0-windows</TargetFrameworks>
+    <TargetFrameworks>net9.0-windows;net10.0-windows</TargetFrameworks>
+    <!-- .NET 11 only with an SDK that can build it, so that older SDKs still build the rest. -->
+    <TargetFrameworks Condition="$([MSBuild]::VersionGreaterThanOrEquals('$(NETCoreSdkVersion)', '11.0'))">$(TargetFrameworks);net11.0-windows</TargetFrameworks>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>false</SelfContained>
     <Nullable>enable</Nullable>
