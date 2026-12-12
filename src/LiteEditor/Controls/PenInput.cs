@@ -54,17 +54,7 @@ internal sealed class PenInput
         public int TiltX, TiltY;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct TouchInfo
-    {
-        public PointerInfo Pointer;
-        public uint Flags, Mask;
-        public int ContactLeft, ContactTop, ContactRight, ContactBottom;
-        public int RawLeft, RawTop, RawRight, RawBottom;
-        public uint Orientation, Pressure;
-    }
-
-    private const uint PEN_MASK_PRESSURE = 0x1, TOUCH_MASK_PRESSURE = 0x4;
+    private const uint PEN_MASK_PRESSURE = 0x1;
     private const int WM_MOUSEMOVE = 0x0200;
 
     // Mouse messages Windows makes from a pen or touch carry this mark.
@@ -74,7 +64,7 @@ internal sealed class PenInput
     private static extern bool GetPointerPenInfo(uint pointerId, out PenInfo info);
 
     [DllImport("user32.dll")]
-    private static extern bool GetPointerTouchInfo(uint pointerId, out TouchInfo info);
+    private static extern bool GetPointerPenInfoHistory(uint pointerId, ref uint count, [Out] PenInfo[] history);
 
     [DllImport("user32.dll")]
     private static extern IntPtr GetMessageExtraInfo();
@@ -148,25 +138,22 @@ internal sealed class PenInput
                     var at = ToSurface(down.PixelLocation);
                     if (!IsOnCanvas(at)) return IntPtr.Zero;
                     _pen = id;
-                    if (type == PT_PEN) _surface.PenNear();
-                    _pressure = new Pressure(type);
-                    Measure(id);
-                    _surface.PenDown(at, ClickCount(down.Time, at));
+                    _isPen = type == PT_PEN;
+                    if (_isPen) _surface.PenNear();
+                    _surface.PenDown(at, ClickCount(down.Time, at), _isPen && GetPointerPenInfo(id, out var pressed) ? PressureOf(pressed) : null);
                     handled = true;
                     break;
 
                 case WM_POINTERUPDATE when _pen == id:
                     handled = true;
                     if ((flags & InContact) == 0) break;
-                    Measure(id);
-                    _surface.PenMoves(Positions(id));
+                    MovedTo(id);
                     break;
 
                 case WM_POINTERUP when _pen == id:
-                    _surface.PenMoves(Positions(id));
+                    MovedTo(id);
                     _pen = null;
                     _surface.PenUp(cancelled: false);
-                    if (_pressure != null) _surface.ReportPressure(_pressure.Describe());
                     handled = true;
                     break;
 
@@ -185,37 +172,38 @@ internal sealed class PenInput
         return IntPtr.Zero;
     }
 
-    // ---- Pressure check: what the tablet tells Windows about how hard it is pressed ----
+    private bool _isPen; // the pointer drawing is a pen, which can tell how hard it presses
+    private PenInfo[] _penHistory = new PenInfo[16];
 
-    private Pressure? _pressure;
+    /// <summary>How hard the pen presses, from 0 to 1, or null if it does not tell. Windows gives 0 to 1024.</summary>
+    private static float? PressureOf(in PenInfo pen) => (pen.Mask & PEN_MASK_PRESSURE) != 0 ? Math.Clamp(pen.Pressure / 1024f, 0, 1) : null;
 
-    private sealed class Pressure(int type)
+    /// <summary>Hands the surface every position since the last message, with the pen's pressure at each.</summary>
+    private void MovedTo(uint id)
     {
-        public int Samples, Reported, Min = int.MaxValue, Max;
-
-        public void Add(bool reported, uint value)
-        {
-            Samples++;
-            if (!reported) return;
-            Reported++;
-            Min = Math.Min(Min, (int)value);
-            Max = Math.Max(Max, (int)value);
-        }
-
-        public string Describe()
-        {
-            var kind = type == PT_PEN ? "pen" : "touch";
-            if (Reported == 0) return $"Pressure check: the tablet draws as {kind} and sends no pressure.";
-            var note = Min == Max ? " (always the same, so it does not really measure pressure)" : "";
-            return $"Pressure check: the tablet draws as {kind} and sends pressure {Min}–{Max} of 1024{note}.";
-        }
+        if (_isPen && PenPositions(id) is { } pen) _surface.PenMoves(pen.Points, pen.Pressures);
+        else _surface.PenMoves(Positions(id));
     }
 
-    private void Measure(uint id)
+    /// <summary>The pen's positions and pressures since the last message, oldest first; null if it does not tell its pressure.</summary>
+    private (List<Point> Points, List<float> Pressures)? PenPositions(uint id)
     {
-        if (_pressure is not { } p || !GetPointerType(id, out var type)) return;
-        if (type == PT_PEN && GetPointerPenInfo(id, out var pen)) p.Add((pen.Mask & PEN_MASK_PRESSURE) != 0, pen.Pressure);
-        else if (type == PT_TOUCH && GetPointerTouchInfo(id, out var touch)) p.Add((touch.Mask & TOUCH_MASK_PRESSURE) != 0, touch.Pressure);
+        if (!GetPointerPenInfo(id, out var now) || PressureOf(now) == null) return null;
+        var count = Math.Max(1, now.Pointer.HistoryCount);
+        if (_penHistory.Length < count) _penHistory = new PenInfo[count];
+        var (points, pressures) = (new List<Point>(), new List<float>());
+        if (count > 1 && GetPointerPenInfoHistory(id, ref count, _penHistory))
+            for (var i = (int)count - 1; i >= 0; i--) // newest first
+            {
+                points.Add(ToSurface(_penHistory[i].Pointer.PixelLocation));
+                pressures.Add(PressureOf(_penHistory[i]) ?? PressureOf(now)!.Value);
+            }
+        else
+        {
+            points.Add(ToSurface(now.Pointer.PixelLocation));
+            pressures.Add(PressureOf(now)!.Value);
+        }
+        return (points, pressures);
     }
 
     /// <summary>Every position since the last message, oldest first.</summary>

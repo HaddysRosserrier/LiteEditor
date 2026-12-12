@@ -105,6 +105,37 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         }
     }
 
+    /// <summary>With a pen that tells how hard it presses: pressing lightly paints thinner, up to <see cref="Size"/> when pressed firmly.</summary>
+    public bool PressureSize
+    {
+        get => _pressureSize;
+        set
+        {
+            _pressureSize = value;
+            RaiseChanged();
+        }
+    }
+
+    private static bool _pressureSize = true;
+
+    /// <summary>
+    /// The part of the brush size a pen pressure gives, from 0 to 1. Full size comes a little before
+    /// the hardest press, so it can be reached without effort, and light presses still show.
+    /// </summary>
+    internal static double PressureScale(float pressure) =>
+        0.1 + 0.9 * Math.Pow(Math.Clamp(pressure / 0.8, 0, 1), 0.6);
+
+    // The brush's radius at each point, in the work's pixels, following the pen's pressure.
+    private double ScaleFor(float? pressure)
+    {
+        if (!PressureSize || pressure is not { } p) return 1;
+        // Smoothed a little, as pens report pressure in small jumps.
+        _pressure = _pressure is { } before ? before + (p - before) * 0.5f : p;
+        return PressureScale(_pressure.Value);
+    }
+
+    private float? _pressure;
+
     /// <summary>The colour to paint with, opacity included.</summary>
     public Color Color
     {
@@ -218,19 +249,24 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         if (Mode == BrushMode.Clone) _offset ??= _source - p;
         _stroking = true;
         _radius = Radius(canvas);
+        _pressure = null;
+        var scale = ScaleFor(DownPressure);
         var start = canvas.CanvasToPixels.Transform(p);
         var mode = Mode;
         // Paint is shown as it is painted the way the pen shows its line: drawn, not as pixels.
         _vectorPreview = mode == BrushMode.Paint;
         _path = _vectorPreview ? [p] : null;
+        _scales = _vectorPreview ? [scale] : null;
+        _pressed = null;
         Paint(canvas, c =>
         {
             _carriedSide = 0;
             _lastDab = start;
+            _lastRadius = _dabRadius = _radius * scale;
             _painted.Clear();
             _travelled = 0;
             if (_along.Length != c.Pixels.Length) _along = new float[c.Pixels.Length];
-            if (mode == BrushMode.Paint) PaintAlong(c, start, start);
+            if (mode == BrushMode.Paint) PaintAlong(c, start, start, _lastRadius, _lastRadius);
             else if (mode == BrushMode.Spray) Spray(c, start, 1);
             else Dab(c, start);
         });
@@ -240,28 +276,152 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     }
 
     public override void PointerMove(Point screen, Matrix toScreen, ModifierKeys modifiers) =>
-        PointerMoves([screen], toScreen, modifiers);
+        PointerMoves([screen], null, toScreen, modifiers);
+
+    public override void PointerMoves(IReadOnlyList<Point> screen, Matrix toScreen, ModifierKeys modifiers) =>
+        PointerMoves(screen, null, toScreen, modifiers);
 
     /// <summary>Hands every position to the painting thread and returns at once.</summary>
-    public override void PointerMoves(IReadOnlyList<Point> screen, Matrix toScreen, ModifierKeys modifiers)
+    public override void PointerMoves(IReadOnlyList<Point> screen, IReadOnlyList<float>? pressures, Matrix toScreen, ModifierKeys modifiers)
     {
         if (!_stroking || _work is not { } canvas || screen.Count == 0) return;
         var points = new Point[screen.Count];
-        for (var i = 0; i < points.Length; i++) points[i] = canvas.CanvasToPixels.Transform(ToPixels(screen[i], toScreen));
+        var scales = new double[screen.Count];
+        for (var i = 0; i < points.Length; i++)
+        {
+            points[i] = canvas.CanvasToPixels.Transform(ToPixels(screen[i], toScreen));
+            scales[i] = ScaleFor(pressures != null && i < pressures.Count ? pressures[i] : null);
+        }
+        var radius = _radius;
         Paint(canvas, c =>
         {
-            foreach (var p in points) MoveTo(c, p);
+            for (var i = 0; i < points.Length; i++) MoveTo(c, points[i], radius * scales[i]);
         });
         if (_path is { } path)
         {
-            foreach (var s in screen) path.Add(ToPixels(s, toScreen));
+            for (var i = 0; i < screen.Count; i++)
+            {
+                path.Add(ToPixels(screen[i], toScreen));
+                _scales?.Add(scales[i]);
+            }
             RaiseChanged();
         }
     }
 
     // Paint mode: the stroke so far in canvas pixels, shown like a pen line while the pixels are worked out.
     private List<Point>? _path;
+    private List<double>? _scales; // the part of the brush size at each point of _path
+    private PressedPreview? _pressed; // the preview of a stroke whose size follows the pen, built as it goes
     private bool _vectorPreview;
+
+    private bool VariesInSize => _scales is { } s && s.Exists(v => v != 1);
+
+    /// <summary>The paint stroke so far as it will look.</summary>
+    private Drawing CurrentPreview(List<Point> path)
+    {
+        if (!VariesInSize) return PaintPreview(path, Color, Size, Fade);
+        _pressed ??= new PressedPreview(Size, Fade);
+        return _pressed.Update(path, _scales!, Color);
+    }
+
+    /// <summary>
+    /// A paint stroke whose size changes along it, as <see cref="PaintPreview"/> draws one of even
+    /// size. Each band is the brush's path filled as a whole: a circle at every point and the outline
+    /// between neighbouring ones, which is exactly what painting covers. Filled at once, the pieces'
+    /// overlaps show no more than the rest. Finished stretches are kept, so each frame only builds
+    /// the newest part.
+    /// </summary>
+    internal sealed class PressedPreview(double size, double fade)
+    {
+        private const int Stretch = 64; // points in each kept piece
+        private readonly (double Step, double Alpha)[] _bands = Bands(size, fade);
+        private readonly List<Geometry>[] _kept = Enumerable.Range(0, Bands(size, fade).Length).Select(_ => new List<Geometry>()).ToArray();
+        private int _keptUpTo; // the kept pieces cover points up to this one
+
+        public Drawing Update(IReadOnlyList<Point> path, IReadOnlyList<double> scales, Color color)
+        {
+            var radius = Math.Max(0.5, size / 2);
+            while (path.Count - 1 - _keptUpTo > Stretch)
+            {
+                for (var b = 0; b < _bands.Length; b++) _kept[b].Add(Piece(path, scales, _keptUpTo, _keptUpTo + Stretch, radius, fade, _bands[b].Step));
+                _keptUpTo += Stretch;
+            }
+
+            var group = new DrawingGroup { Opacity = color.A / 255.0 };
+            using (var dc = group.Open())
+                for (var b = 0; b < _bands.Length; b++)
+                {
+                    var shape = new GeometryGroup { FillRule = FillRule.Nonzero };
+                    foreach (var kept in _kept[b]) shape.Children.Add(kept);
+                    shape.Children.Add(Piece(path, scales, _keptUpTo, path.Count - 1, radius, fade, _bands[b].Step));
+                    shape.Freeze();
+                    var brush = new SolidColorBrush(Color.FromArgb((byte)Math.Round(255 * _bands[b].Alpha), color.R, color.G, color.B));
+                    brush.Freeze();
+                    dc.DrawGeometry(brush, null, shape);
+                }
+            group.Freeze();
+            return group;
+        }
+
+        /// <summary>
+        /// How far out a band reaches where the brush has <paramref name="radius"/>: its fading edge is
+        /// as wide as painting makes it there, a part of the radius but at least one pixel.
+        /// </summary>
+        private static double BandRadius(double radius, double fade, double step)
+        {
+            var edge = Math.Min(radius, Math.Max(fade * radius, 1));
+            return Math.Max(0.25, radius - edge * step);
+        }
+
+        /// <summary>Circles at points <paramref name="from"/> to <paramref name="to"/> and the outline between each pair.</summary>
+        private static Geometry Piece(IReadOnlyList<Point> path, IReadOnlyList<double> scales, int from, int to, double radius, double fade, double step)
+        {
+            var shape = new StreamGeometry { FillRule = FillRule.Nonzero };
+            using (var c = shape.Open())
+                for (var i = from; i <= to; i++)
+                {
+                    var (p, r) = (path[i], BandRadius(Math.Max(0.5, radius * scales[i]), fade, step));
+                    c.BeginFigure(p + new Vector(r, 0), true, true);
+                    c.ArcTo(p - new Vector(r, 0), new Size(r, r), 0, false, SweepDirection.Clockwise, false, false);
+                    c.ArcTo(p + new Vector(r, 0), new Size(r, r), 0, false, SweepDirection.Clockwise, false, false);
+                    if (i == from) continue;
+                    var (q, s) = (path[i - 1], BandRadius(Math.Max(0.5, radius * scales[i - 1]), fade, step));
+                    var along = p - q;
+                    if (along.Length < 1e-6) continue;
+                    var across = new Vector(-along.Y, along.X) / along.Length;
+                    c.BeginFigure(q + across * s, true, true);
+                    c.LineTo(p + across * r, false, false);
+                    c.LineTo(p - across * r, false, false);
+                    c.LineTo(q - across * s, false, false);
+                }
+            shape.Freeze();
+            return shape;
+        }
+    }
+
+    /// <summary>
+    /// The bands a soft edge is drawn as, from the outside in: how far in across the fading edge each
+    /// starts, from 0 at the brush's rim to 1 where it covers fully, and how opaque it is, so that
+    /// together they cover as <see cref="Weight"/> asks.
+    /// </summary>
+    private static (double Step, double Alpha)[] Bands(double size, double fade)
+    {
+        const int bands = 8;
+        var radius = Math.Max(0.5, size / 2);
+        var edge = Math.Clamp(Math.Max(fade, 1 / radius), 1e-6, 1);
+        var covered = 0.0;
+        var result = new List<(double, double)>();
+        for (var j = 0; j <= bands; j++)
+        {
+            var step = (double)j / bands;
+            var target = j == bands ? 1 : Weight(1 - edge * (j + 0.5) / bands, fade, radius);
+            if (target <= covered) continue;
+            var alpha = covered >= 1 ? 0 : 1 - (1 - target) / (1 - covered);
+            covered = target;
+            result.Add((step, Math.Clamp(alpha, 0, 1)));
+        }
+        return [.. result];
+    }
 
     /// <summary>
     /// The paint stroke as it will look, drawn rather than painted pixel by pixel, so that showing
@@ -280,52 +440,47 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         }
         line.Freeze();
 
-        const int bands = 8;
         var radius = Math.Max(0.5, size / 2);
         var group = new DrawingGroup { Opacity = color.A / 255.0 };
-        var opaque = Color.FromRgb(color.R, color.G, color.B);
+        var edge = Math.Clamp(Math.Max(fade, 1 / radius), 1e-6, 1);
         using (var dc = group.Open())
-        {
             // The bands lie where the brush fades; inside that it covers fully.
-            var edge = Math.Clamp(Math.Max(fade, 1 / radius), 1e-6, 1);
-            var covered = 0.0;
-            for (var j = 0; j <= bands; j++)
+            foreach (var (step, alpha) in Bands(size, fade))
             {
-                // From the outside in: each band covers as much more as the brush does there.
-                var outer = 1 - edge * j / bands;
-                var target = j == bands ? 1 : Weight(outer - edge * 0.5 / bands, fade, radius);
-                if (target <= covered) continue;
-                var alpha = covered >= 1 ? 0 : 1 - (1 - target) / (1 - covered);
-                covered = target;
-                var pen = PenStroke.CreatePen(Color.FromArgb((byte)Math.Round(255 * Math.Clamp(alpha, 0, 1)), opaque.R, opaque.G, opaque.B), 2 * radius * outer);
+                var outer = 1 - edge * step;
+                var pen = PenStroke.CreatePen(Color.FromArgb((byte)Math.Round(255 * alpha), color.R, color.G, color.B), 2 * radius * outer);
                 dc.DrawGeometry(null, pen, line);
             }
-        }
         group.Freeze();
         return group;
     }
 
+    // On the painting thread: the brush's radius where it was last, and for the next dab or puff.
+    private double _lastRadius, _dabRadius;
+
     /// <summary>Returns false when the brush has not moved far enough to do anything.</summary>
-    private bool MoveTo(Work canvas, Point p)
+    /// <param name="radius">The brush's radius at <paramref name="p"/>, which pen pressure can change.</param>
+    private bool MoveTo(Work canvas, Point p, double radius)
     {
+        _dabRadius = radius;
         if (Mode == BrushMode.Paint)
         {
             if ((p - _lastDab).Length < 0.5) return false;
-            PaintAlong(canvas, _lastDab, p);
-            _lastDab = p;
+            PaintAlong(canvas, _lastDab, p, _lastRadius, radius);
+            (_lastDab, _lastRadius) = (p, radius);
             return true;
         }
         if (Mode == BrushMode.Spray)
         {
             // Moving quickly leaves a thin trail of specks, as a real spray can does.
-            var r = _radius;
+            var r = radius;
             var gap = p - _lastDab;
             var passes = (int)(gap.Length / r);
             for (var k = 1; k <= passes; k++) Spray(canvas, _lastDab + gap * k / passes, 0.3);
             _lastDab = p;
             return true;
         }
-        var spacing = Math.Max(1, _radius / 4);
+        var spacing = Math.Max(1, radius / 4);
         var travel = p - _lastDab;
         var steps = (int)(travel.Length / spacing);
         if (steps == 0) return false;
@@ -351,8 +506,8 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         Func<int, Color>? paint = !UsesColor ? null : gradient ? GradientAt : _ => color;
         PatchInput? input = null;
         var finished = Paint(canvas, c => input = Finish(c, cancelled, gradient, paint));
-        var preview = _path is { } path && !cancelled ? PaintPreview(path, color, Size, Fade) : null;
-        _path = null;
+        var preview = _path is { } path && !cancelled ? CurrentPreview(path) : null;
+        (_path, _scales, _pressed) = (null, null, null);
         if (!cancelled)
         {
             var job = finished.ContinueWith(done =>
@@ -593,7 +748,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
 
     private void Dab(Work canvas, Point center)
     {
-        var r = _radius;
+        var r = _dabRadius;
         int left = Math.Max(0, (int)Math.Floor(center.X - r)), right = Math.Min(canvas.Width - 1, (int)Math.Ceiling(center.X + r));
         int top = Math.Max(0, (int)Math.Floor(center.Y - r)), bottom = Math.Min(canvas.Height - 1, (int)Math.Ceiling(center.Y + r));
         if (left > right || top > bottom) return;
@@ -661,9 +816,10 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     /// is as smooth as the edge of the brush. However often the brush passes over a pixel in one
     /// stroke, it gets no more paint than its nearest pass gave it, so a stroke is even throughout.
     /// </summary>
-    private void PaintAlong(Work canvas, Point from, Point to)
+    /// <param name="fromRadius">The brush's radius at <paramref name="from"/>; it changes evenly to <paramref name="toRadius"/>.</param>
+    private void PaintAlong(Work canvas, Point from, Point to, double fromRadius, double toRadius)
     {
-        var r = _radius;
+        var r = Math.Max(fromRadius, toRadius);
         int left = Math.Max(0, (int)Math.Floor(Math.Min(from.X, to.X) - r)), right = Math.Min(canvas.Width - 1, (int)Math.Ceiling(Math.Max(from.X, to.X) + r));
         int top = Math.Max(0, (int)Math.Floor(Math.Min(from.Y, to.Y) - r)), bottom = Math.Min(canvas.Height - 1, (int)Math.Ceiling(Math.Max(from.Y, to.Y) + r));
         if (left > right || top > bottom) return;
@@ -681,10 +837,18 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
             {
                 var p = new Point(x + 0.5, y + 0.5);
                 var t = length2 == 0 ? 0 : Math.Clamp(Vector.Multiply(p - from, line) / length2, 0, 1);
-                var distance = (p - (from + t * line)).Length / r;
+                var here = fromRadius + (toRadius - fromRadius) * t;
+                var distance = (p - (from + t * line)).Length / here;
+                if (fromRadius != toRadius)
+                {
+                    // Where the brush grows or shrinks, a round end can reach further than the part between.
+                    var (df, dt) = ((p - from).Length / fromRadius, (p - to).Length / toRadius);
+                    if (df < distance) (distance, here) = (df, fromRadius);
+                    if (dt < distance) (distance, here) = (dt, toRadius);
+                }
                 if (distance >= 1) continue;
                 var i = y * canvas.Width + x;
-                var cover = (byte)Math.Round(Weight(distance, fade, r) * 255);
+                var cover = (byte)Math.Round(Weight(distance, fade, here) * 255);
                 if (cover <= canvas.Cover[i]) continue;
                 if (gradient)
                 {
@@ -746,7 +910,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     /// <param name="amount">The part of a full puff: less as the can is swept along.</param>
     private void Spray(Work canvas, Point center, double amount)
     {
-        var r = _radius;
+        var r = _dabRadius;
         var speck = Math.Max(0.6, r * 0.035);
         var count = (int)Math.Ceiling(amount * (6 + 90 * Strength) * Math.Min(1, r / 6));
         Span<float> paint = [Color.B, Color.G, Color.R, 255];
@@ -923,7 +1087,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
             dc.PushTransform(new MatrixTransform(toScreen));
             foreach (var p in _pending)
                 if (p.Preview != null) dc.DrawDrawing(p.Preview);
-            if (_path is { } path) dc.DrawDrawing(PaintPreview(path, Color, Size, Fade));
+            if (_path is { } path) dc.DrawDrawing(CurrentPreview(path));
             dc.Pop();
             dc.Pop();
             return;

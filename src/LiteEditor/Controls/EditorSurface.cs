@@ -463,20 +463,22 @@ public sealed class EditorSurface : FrameworkElement
     // ---- Pen ----
     // A pen on the canvas comes straight from Windows through PenInput, without the mouse.
 
-    internal void PenDown(Point point, int clickCount)
+    /// <param name="pressure">From 0 to 1, or null when the pen does not tell.</param>
+    internal void PenDown(Point point, int clickCount, float? pressure = null)
     {
         Focus();
         _pointer = point;
         if (Keyboard.IsKeyDown(Key.Space)) BeginPan(point);
-        else PointerDown(point, clickCount, Keyboard.Modifiers);
+        else PointerDown(point, clickCount, Keyboard.Modifiers, pressure);
         DrawMarker();
     }
 
-    internal void PenMoves(IReadOnlyList<Point> points)
+    /// <param name="pressures">For each point, from 0 to 1, or null when the pen does not tell.</param>
+    internal void PenMoves(IReadOnlyList<Point> points, IReadOnlyList<float>? pressures = null)
     {
         if (points.Count == 0) return;
         _pointer = points[^1];
-        if (_drag == DragMode.Tool) QueueMoves(points);
+        if (_drag == DragMode.Tool) QueueMoves(points, pressures);
         else
         {
             if (_drag != DragMode.None)
@@ -511,11 +513,6 @@ public sealed class EditorSurface : FrameworkElement
         if (_pointer is { } p) Cursor = CursorAt(p);
     }
 
-    /// <summary>What the pressure check found for the last stroke.</summary>
-    public event EventHandler<string>? PressureReported;
-
-    internal void ReportPressure(string report) => PressureReported?.Invoke(this, report);
-
     protected override void OnMouseMove(MouseEventArgs e)
     {
         var point = e.GetPosition(this);
@@ -538,11 +535,13 @@ public sealed class EditorSurface : FrameworkElement
     // Moves for the tool, collected as they come and handed over together once for each frame,
     // so that taking in the next move never waits for the work the last ones caused.
     private readonly List<Point> _moves = [];
+    private readonly List<float> _pressures = []; // one for each move, NaN where there is none
     private bool _movesQueued;
 
-    private void QueueMoves(IEnumerable<Point> points)
+    private void QueueMoves(IReadOnlyList<Point> points, IReadOnlyList<float>? pressures = null)
     {
         _moves.AddRange(points);
+        for (var i = 0; i < points.Count; i++) _pressures.Add(pressures != null && i < pressures.Count ? pressures[i] : float.NaN);
         if (_movesQueued) return;
         _movesQueued = true;
         CompositionTarget.Rendering += HandOverMoves;
@@ -557,12 +556,14 @@ public sealed class EditorSurface : FrameworkElement
         _movesQueued = false;
         if (_moves.Count == 0) return;
         Point[] moves = [.. _moves];
+        float[]? pressures = _pressures.Exists(float.IsFinite) ? [.. _pressures] : null;
         _moves.Clear();
+        _pressures.Clear();
         if (_drag == DragMode.Tool && Tool is { IsValid: true } tool)
         {
             // Photos under the stroke are scaled quickly while it is drawn, and sharply again once it stops.
             DrawFastForNow();
-            tool.PointerMoves(moves, ToolMatrix(tool), Keyboard.Modifiers & ModifierKeys.Shift);
+            tool.PointerMoves(moves, pressures, ToolMatrix(tool), Keyboard.Modifiers & ModifierKeys.Shift);
         }
         DrawMarker();
     }
@@ -596,8 +597,9 @@ public sealed class EditorSurface : FrameworkElement
         Cursor = Cursors.ScrollAll;
     }
 
-    internal void PointerDown(Point point, int clickCount, ModifierKeys modifiers = ModifierKeys.None)
+    internal void PointerDown(Point point, int clickCount, ModifierKeys modifiers = ModifierKeys.None, float? pressure = null)
     {
+        if (Tool is { } pressed) pressed.DownPressure = pressure;
         if (_drag != DragMode.None) return;
         _dragStart = point;
         var onRuler = RulersVisible && (point.X < Rulers.Thickness || point.Y < Rulers.Thickness);
@@ -764,7 +766,11 @@ public sealed class EditorSurface : FrameworkElement
         if (_drag == DragMode.None) return;
         // The last moves of a stroke still belong to it; a cancelled one does not need them.
         if (commit) HandOverMoves();
-        else _moves.Clear();
+        else
+        {
+            _moves.Clear();
+            _pressures.Clear();
+        }
         var wasTool = _drag == DragMode.Tool;
         var wasEdit = _drag != DragMode.Pan && !wasTool;
         (_drag, _dragLayer, _stateWithoutGuide) = (DragMode.None, null, null);

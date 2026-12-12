@@ -64,6 +64,7 @@ public partial class BrushPanel : UserControl
         Color2Box.IsEnabled = tool.Gradient;
         if (ToSize(SizeSlider.Value) != tool.Size) SizeSlider.Value = ToSlider(tool.Size);
         SizeText.Text = $"{tool.Size} px";
+        PressureSizeBox.IsChecked = tool.PressureSize;
         // The tool keeps how much of the edge fades; people expect it the other way round, as hardness.
         var hardness = 100 - Math.Round(tool.Fade * 100);
         HardnessSlider.Value = hardness;
@@ -100,6 +101,12 @@ public partial class BrushPanel : UserControl
     private void Gradient_Click(object sender, RoutedEventArgs e)
     {
         if (_tool != null) _tool.Gradient = GradientBox.IsChecked == true;
+        _surface?.Focus();
+    }
+
+    private void PressureSize_Click(object sender, RoutedEventArgs e)
+    {
+        if (_tool != null) _tool.PressureSize = PressureSizeBox.IsChecked == true;
         _surface?.Focus();
     }
 

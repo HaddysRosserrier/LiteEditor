@@ -215,6 +215,126 @@ public class BrushTests
         }
     }
 
+    /// <summary>Across a horizontal stroke at x: how many pixels in that column the paint covers by more than half.</summary>
+    private static int Thickness(CanvasState state, int x)
+    {
+        var column = Crop(CanvasRenderer.Render(state, 1), x, 0, 1, state.Height);
+        return column.Count(p => (p >> 16 & 255) < 128); // blue over white: little red left
+    }
+
+    private static void PressedStroke(BrushTool tool, float down, Point[] points, float[] pressures)
+    {
+        tool.DownPressure = down;
+        Assert.True(tool.PointerDown(points[0], Matrix.Identity, ModifierKeys.None, 1));
+        tool.PointerMoves(points[1..], pressures, Matrix.Identity, ModifierKeys.None);
+        tool.PointerUp(cancelled: false);
+        tool.Flush();
+    }
+
+    [Fact]
+    public void Pressing_lightly_paints_thinner_and_firmly_at_full_size()
+    {
+        var document = new CanvasDocument("c", CanvasState.Blank(300, 100));
+        var tool = new BrushTool(document, BrushMode.Paint) { Color = Colors.Blue, Size = 40, Fade = 0 };
+        try
+        {
+            Point[] points = [.. Enumerable.Range(0, 51).Select(i => new Point(25 + i * 5, 50))];
+            var pressures = points[1..].Select((_, i) => i < 25 ? 0.05f : 1f).ToArray();
+            PressedStroke(tool, 0.05f, points, pressures);
+
+            var light = Thickness(document.State, 60);
+            var firm = Thickness(document.State, 240);
+            Assert.InRange(firm, 38, 42);
+            Assert.True(light < firm / 2, $"light {light} px, firm {firm} px");
+
+            // Without the option, pressure is not used.
+            document.Undo();
+            tool.PressureSize = false;
+            PressedStroke(tool, 0.05f, points, pressures);
+            Assert.InRange(Thickness(document.State, 60), 38, 42);
+        }
+        finally
+        {
+            (tool.Color, tool.Fade, tool.PressureSize) = (Colors.Black, 0.5, true);
+        }
+    }
+
+    [Fact]
+    public void The_mouse_paints_at_full_size()
+    {
+        var document = new CanvasDocument("c", CanvasState.Blank(200, 100));
+        var tool = new BrushTool(document, BrushMode.Paint) { Color = Colors.Blue, Size = 30, Fade = 0 };
+        try
+        {
+            tool.DownPressure = null;
+            Stroke(tool, new(40, 50), new(160, 50));
+            Assert.InRange(Thickness(document.State, 100), 28, 32);
+        }
+        finally
+        {
+            (tool.Color, tool.Fade) = (Colors.Black, 0.5);
+        }
+    }
+
+    [Theory]
+    [InlineData(0.0)]
+    [InlineData(0.5)]
+    public void A_stroke_that_grows_looks_the_same_while_painted_as_once_it_is_done(double fade)
+    {
+        var document = new CanvasDocument("c", CanvasState.Blank(300, 100));
+        var tool = new BrushTool(document, BrushMode.Paint) { Color = Colors.Blue, Size = 60, Fade = fade };
+        try
+        {
+            // Over 200 points, so the preview keeps finished pieces and builds only the newest.
+            Point[] points = [.. Enumerable.Range(0, 201).Select(i => new Point(40 + i, 50))];
+            var pressures = points[1..].Select((_, i) => (float)(0.1 + 0.9 * i / 199.0)).ToArray();
+            PressedStroke(tool, 0.1f, points, pressures);
+
+            var scales = new List<double>();
+            float? smoothed = null;
+            foreach (var p in (float[])[0.1f, .. pressures])
+            {
+                smoothed = smoothed is { } s ? s + (p - s) * 0.5f : p;
+                scales.Add(BrushTool.PressureScale(smoothed.Value));
+            }
+            var preview = new BrushTool.PressedPreview(60, fade);
+            Drawing drawing = null!;
+            for (var n = 1; n <= points.Length; n += 37) drawing = preview.Update(points[..n], scales, Colors.Blue); // as frames go by
+            drawing = preview.Update(points, scales, Colors.Blue);
+
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            {
+                dc.DrawRectangle(Brushes.White, null, new Rect(0, 0, 300, 100));
+                dc.DrawDrawing(drawing);
+            }
+            var target = new System.Windows.Media.Imaging.RenderTargetBitmap(300, 100, 96, 96, PixelFormats.Pbgra32);
+            target.Render(visual);
+            var shown = Pixels(target);
+            var done = Pixels(CanvasRenderer.Render(document.State, 1));
+
+            var (worst, at, off, painted) = (0, 0, 0, 0);
+            for (var y = 0; y < 100; y++)
+                for (var x = 0; x < 300; x++)
+                {
+                    var i = y * 300 + x;
+                    var d = Math.Abs((int)(done[i] >> 16 & 255) - (int)(shown[i] >> 16 & 255));
+                    if (d > worst) (worst, at) = (d, i);
+                    if (d > 24) off++;
+                    if ((done[i] >> 16 & 255) < 250) painted++;
+                }
+            // No dark spots where the pieces overlap, and the edge in the same place. A sharp edge is
+            // one pixel that a drawn shape smooths a little differently, as for strokes of one size.
+            Assert.True(worst <= (fade == 0 ? 72 : 32), $"fade {fade}: differs by up to {worst} at ({at % 300}, {at / 300}): done {done[at]:X8}, shown {shown[at]:X8}");
+            Assert.True(off < painted / 25, $"fade {fade}: {off} of {painted} pixels differ by more than 24");
+            Assert.True(Thickness(document.State, 60) < Thickness(document.State, 230));
+        }
+        finally
+        {
+            (tool.Color, tool.Fade) = (Colors.Black, 0.5);
+        }
+    }
+
     [Theory]
     [InlineData(0.0)]
     [InlineData(0.5)]

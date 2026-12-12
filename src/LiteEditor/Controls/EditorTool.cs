@@ -53,6 +53,19 @@ public abstract class EditorTool(CanvasDocument document)
         foreach (var point in screen) PointerMove(point, toScreen, modifiers);
     }
 
+    /// <summary>
+    /// How hard a pen pressed when it touched down, from 0 to 1, or null for the mouse or a pen that
+    /// does not tell. Set before <see cref="PointerDown"/>.
+    /// </summary>
+    public float? DownPressure { get; set; }
+
+    /// <summary>
+    /// The same as <see cref="PointerMoves(IReadOnlyList{Point}, Matrix, ModifierKeys)"/>, with how hard
+    /// a pen pressed at each point, from 0 to 1; null for the mouse. Tools that use pressure override it.
+    /// </summary>
+    public virtual void PointerMoves(IReadOnlyList<Point> screen, IReadOnlyList<float>? pressures, Matrix toScreen, ModifierKeys modifiers) =>
+        PointerMoves(screen, toScreen, modifiers);
+
     public virtual void PointerUp(bool cancelled) { }
 
     public abstract Cursor CursorAt(Point screen, Matrix toScreen);

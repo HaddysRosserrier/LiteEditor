@@ -223,7 +223,7 @@
         <!-- Canvas -->
         <controls:EditorSurface x:Name="Surface" Grid.Row="2" Document="{Binding Active}"
                                 NewCanvasRequested="Surface_NewCanvasRequested" ViewChanged="Surface_ViewChanged" ToolChanged="Surface_ToolChanged"
-                                EditTextRequested="Surface_EditTextRequested" PressureReported="Surface_PressureReported" />
+                                EditTextRequested="Surface_EditTextRequested" />
 
         <StackPanel x:Name="EmptyHint" Grid.Row="2" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False"
                     Visibility="Collapsed">
