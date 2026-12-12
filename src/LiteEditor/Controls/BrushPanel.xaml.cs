@@ -64,8 +64,10 @@ public partial class BrushPanel : UserControl
         Color2Box.IsEnabled = tool.Gradient;
         if (ToSize(SizeSlider.Value) != tool.Size) SizeSlider.Value = ToSlider(tool.Size);
         SizeText.Text = $"{tool.Size} px";
-        FadeSlider.Value = Math.Round(tool.Fade * 100);
-        FadeText.Text = $"{Math.Round(tool.Fade * 100)}%";
+        // The tool keeps how much of the edge fades; people expect it the other way round, as hardness.
+        var hardness = 100 - Math.Round(tool.Fade * 100);
+        HardnessSlider.Value = hardness;
+        HardnessText.Text = $"{hardness}%";
         StrengthSlider.Value = Math.Round(tool.Strength * 100);
         StrengthText.Text = $"{Math.Round(tool.Strength * 100)}%";
         _showing = false;
@@ -84,7 +86,7 @@ public partial class BrushPanel : UserControl
         {
             BrushMode.Paint => Tips.BrushHelp,
             BrushMode.Smudge => "Drag over the canvas to smear colours, like a finger in wet paint.",
-            BrushMode.Spray => "Hold the button down to spray specks of colour; the longer you hold still, the thicker it gets. Fade gathers more specks in the middle.",
+            BrushMode.Spray => "Hold the button down to spray specks of colour; the longer you hold still, the thicker it gets. Lower hardness gathers more specks in the middle.",
             _ => "Alt-click a spot to copy from, then paint where it should go. The copy follows the brush; Alt-click again for a new spot.",
         };
     }
@@ -106,9 +108,9 @@ public partial class BrushPanel : UserControl
         if (_tool != null && !_showing) _tool.Size = ToSize(SizeSlider.Value);
     }
 
-    private void Fade_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
+    private void Hardness_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)
     {
-        if (_tool != null && !_showing) _tool.Fade = FadeSlider.Value / 100;
+        if (_tool != null && !_showing) _tool.Fade = (100 - HardnessSlider.Value) / 100;
     }
 
     private void Strength_Changed(object sender, RoutedPropertyChangedEventArgs<double> e)

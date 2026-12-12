@@ -793,6 +793,9 @@ public partial class MainWindow : Window
     private void Rulers_Click(object sender, RoutedEventArgs e) => ToggleRulers();
     private void FullScreen_Click(object sender, RoutedEventArgs e) => ToggleFullScreen();
 
+    // For now: shows what the pen tablet sends, to find out whether drawing can follow how hard it is pressed.
+    private void Surface_PressureReported(object? sender, string report) => Workspace.Status = report;
+
     // A slider shows each step at once; letting go of it, or of the arrow keys, makes one undo step.
     private void Adjustment_Done(object sender, RoutedEventArgs e) => Active?.FinishAdjusting();
 

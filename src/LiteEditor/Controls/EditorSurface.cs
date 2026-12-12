@@ -495,6 +495,27 @@ public sealed class EditorSurface : FrameworkElement
         DrawMarker();
     }
 
+    /// <summary>A pen is over the window, so drawing tools show no pointer; the mouse moving brings it back.</summary>
+    internal bool PenIsNear { get; private set; }
+
+    internal void PenNear()
+    {
+        if (PenIsNear) return;
+        PenIsNear = true;
+        if (_pointer is { } p) Cursor = CursorAt(p);
+    }
+
+    internal void PenLeft()
+    {
+        PenIsNear = false;
+        if (_pointer is { } p) Cursor = CursorAt(p);
+    }
+
+    /// <summary>What the pressure check found for the last stroke.</summary>
+    public event EventHandler<string>? PressureReported;
+
+    internal void ReportPressure(string report) => PressureReported?.Invoke(this, report);
+
     protected override void OnMouseMove(MouseEventArgs e)
     {
         var point = e.GetPosition(this);
@@ -814,8 +835,9 @@ public sealed class EditorSurface : FrameworkElement
         if (Document is not { } d) return Cursors.Arrow;
         if (_picking != null) return Cursors.Cross;
         if (Tool is { } tool)
-            return tool.IsValid && !(RulersVisible && (point.X < Rulers.Thickness || point.Y < Rulers.Thickness))
-                ? tool.CursorAt(point, ToolMatrix(tool)) : Cursors.Arrow;
+            return !tool.IsValid || (RulersVisible && (point.X < Rulers.Thickness || point.Y < Rulers.Thickness)) ? Cursors.Arrow
+                : PenIsNear && tool is PenTool or BrushTool ? Cursors.None
+                : tool.CursorAt(point, ToolMatrix(tool));
         if (RulersVisible && point.X < Rulers.Thickness) return point.Y < Rulers.Thickness ? Cursors.Arrow : Cursors.SizeWE;
         if (RulersVisible && point.Y < Rulers.Thickness) return Cursors.SizeNS;
         if (Framed(d) is { } selected)

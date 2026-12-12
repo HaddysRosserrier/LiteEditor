@@ -41,12 +41,12 @@
                 Margin="0,5,0,0" ValueChanged="Size_Changed" AutomationProperties.Name="Brush size" ToolTip="Brush diameter in canvas pixels ([ and ])" />
 
         <DockPanel Margin="0,14,0,0">
-            <TextBlock x:Name="FadeText" DockPanel.Dock="Right" />
-            <TextBlock Text="Fade" />
+            <TextBlock x:Name="HardnessText" DockPanel.Dock="Right" />
+            <TextBlock Text="Hardness" />
         </DockPanel>
-        <Slider x:Name="FadeSlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10" IsMoveToPointEnabled="True"
-                IsSnapToTickEnabled="True" TickFrequency="1" Margin="0,5,0,0" ValueChanged="Fade_Changed"
-                AutomationProperties.Name="Brush fade" ToolTip="How softly the brush fades out towards its edge: 0% is a sharp edge, 100% fades from the middle" />
+        <Slider x:Name="HardnessSlider" Minimum="0" Maximum="100" SmallChange="1" LargeChange="10" IsMoveToPointEnabled="True"
+                IsSnapToTickEnabled="True" TickFrequency="1" Margin="0,5,0,0" ValueChanged="Hardness_Changed"
+                AutomationProperties.Name="Brush hardness" ToolTip="How sharp the edge of the brush is: 100% is solid to the edge, 0% fades out all the way from the middle" />
 
         <StackPanel x:Name="StrengthPanel">
             <DockPanel Margin="0,14,0,0">

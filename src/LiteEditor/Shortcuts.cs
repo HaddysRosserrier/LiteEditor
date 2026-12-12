@@ -124,7 +124,7 @@ public static class Tips
 
     public static string BrushHelp =>
         $"Paint on the canvas. Alt-click (or press {K(Shortcut.PickColor)}) takes a colour from the canvas, and 1 to 0 pick colours from the palette. " +
-        "Fade softens the edge of the brush.";
+        "Lower hardness softens the edge of the brush.";
 
     public static string MaskHelp =>
         $"Draw on it with the pen ({K(Shortcut.Pen)}), the brush ({K(Shortcut.Brush)}) and the bucket ({K(Shortcut.Fill)}), while it is selected. " +
