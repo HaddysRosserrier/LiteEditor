@@ -300,6 +300,24 @@
                         <TextBlock Style="{StaticResource Heading}" Text="{Binding TargetHeading, Mode=OneWay}" />
                         <TextBlock Style="{StaticResource Muted}" Text="{Binding PhotoInfo, Mode=OneWay}" Margin="0,0,0,12"
                                    Visibility="{Binding HasTargetPhoto, Converter={StaticResource VisibleIf}}" />
+                        <StackPanel Margin="0,0,0,14" Visibility="{Binding HasTargetPhoto, Converter={StaticResource VisibleIf}}">
+                            <DockPanel>
+                                <TextBlock DockPanel.Dock="Right" Style="{StaticResource FieldLabel}" Text="{Binding PhotoBrightness, Mode=OneWay}" />
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Brightness" />
+                            </DockPanel>
+                            <Slider Minimum="-100" Maximum="100" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" TickFrequency="1"
+                                    IsMoveToPointEnabled="True" Value="{Binding PhotoBrightness}" AutomationProperties.Name="Brightness"
+                                    LostMouseCapture="Adjustment_Done" KeyUp="Adjustment_Done" MouseDoubleClick="Adjustment_Reset" />
+                            <DockPanel Margin="0,8,0,0">
+                                <TextBlock DockPanel.Dock="Right" Style="{StaticResource FieldLabel}" Text="{Binding PhotoContrast, Mode=OneWay}" />
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Contrast" />
+                            </DockPanel>
+                            <Slider Minimum="-100" Maximum="100" SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" TickFrequency="1"
+                                    IsMoveToPointEnabled="True" Value="{Binding PhotoContrast}" AutomationProperties.Name="Contrast"
+                                    LostMouseCapture="Adjustment_Done" KeyUp="Adjustment_Done" MouseDoubleClick="Adjustment_Reset" />
+                            <Button Content="Reset brightness and contrast" Margin="0,10,0,0" Click="Adjustment_Reset"
+                                    IsEnabled="{Binding TargetPhoto.IsAdjusted, FallbackValue=False}" />
+                        </StackPanel>
                         <controls:BoxPanel x:Name="BoxPanel" Done="PanelChoice_Done" Visibility="{Binding HasTargetBox, Converter={StaticResource VisibleIf}}" />
                         <TextBlock Style="{StaticResource Muted}" FontSize="12" Visibility="{Binding HasTargetMask, Converter={StaticResource VisibleIf}}"
                                    Text="{x:Static app:Tips.MaskHelp}" />

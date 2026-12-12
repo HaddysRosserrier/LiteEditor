@@ -23,8 +23,25 @@ public sealed record PhotoLayer(string Name, BitmapSource Source, Point Center, 
     /// <summary>The part of the photo that is shown, or null for all of it.</summary>
     public PhotoCutout? Cutout { get; init; }
 
-    /// <summary>The photo as shown, with its crop and cut-out applied.</summary>
-    public BitmapSource Image => Cutout?.Image ?? Source;
+    /// <summary>Lighter or darker, from -100 to 100; 0 leaves the photo as it is.</summary>
+    public int Brightness { get; init; }
+
+    /// <summary>More or less difference between light and dark, from -100 to 100; 0 leaves the photo as it is.</summary>
+    public int Contrast { get; init; }
+
+    public bool IsAdjusted => Brightness != 0 || Contrast != 0;
+
+    public static int ClampAdjustment(int value) => Math.Clamp(value, -100, 100);
+
+    /// <summary>The photo as shown, with its crop, cut-out, brightness and contrast applied.</summary>
+    public BitmapSource Image
+    {
+        get
+        {
+            var image = Cutout?.Image ?? Source;
+            return IsAdjusted ? PhotoAdjustment.Adjusted(image, Brightness, Contrast) : image;
+        }
+    }
 
     public Int32Rect WholeArea => new(0, 0, Source.PixelWidth, Source.PixelHeight);
 

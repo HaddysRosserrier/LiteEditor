@@ -34,7 +34,7 @@ public sealed class CropTool : PhotoTool
     public CropTool(CanvasDocument document, PhotoLayer layer) : base(document, layer)
     {
         (_whole, _mask, _original) = (layer.WholeArea, layer.Mask, layer.Area);
-        _wholeImage = layer.Area == _whole ? layer.Image : new PhotoCutout(layer.Source, _whole, _mask, layer.Paints).Image;
+        _wholeImage = layer.Area == _whole ? layer.Image : PhotoAdjustment.Adjusted(new PhotoCutout(layer.Source, _whole, _mask, layer.Paints).Image, layer.Brightness, layer.Contrast);
         Area = _original;
     }
 

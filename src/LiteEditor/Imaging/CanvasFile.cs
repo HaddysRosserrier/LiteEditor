@@ -25,10 +25,10 @@ public static class CanvasFile
     // version 7 thought and shout bubbles, dashed outlines and curved tails, and version 8 mirrored
     // photos and drawings and outlined or shadowed text, and version 9 shout boxes and bent or
     // gradient text, and version 10 pen lines, brush strokes and filled areas that blend from one
-    // colour to another.
+    // colour to another, and version 11 photo brightness and contrast.
     // Each canvas is written as the lowest version that can hold it, so that older copies can open as
     // much as possible.
-    private const int CurrentVersion = 10;
+    private const int CurrentVersion = 11;
     private const string LayoutEntry = "canvas.json";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -50,7 +50,8 @@ public static class CanvasFile
 
     private sealed record PhotoEntry(
         string Name, string File, double CenterX, double CenterY, double Width, double Height, double Rotation,
-        Crop? Crop = null, string? Mask = null, PaintEntry[]? Paints = null, bool? Hidden = null, bool? MirroredX = null, bool? MirroredY = null);
+        Crop? Crop = null, string? Mask = null, PaintEntry[]? Paints = null, bool? Hidden = null, bool? MirroredX = null, bool? MirroredY = null,
+        int? Brightness = null, int? Contrast = null);
 
     private sealed record PaintEntry(string Color, string Mask);
 
@@ -150,10 +151,12 @@ public static class CanvasFile
             var mask = l.Mask == null ? null : AddMask(l.Mask);
             var paints = l.Paints.IsEmpty ? null : l.Paints.Select(p => new PaintEntry(p.Color.ToString(), AddMask(p.Mask))).ToArray();
             var crop = l.Area == l.WholeArea ? null : new Crop(l.Area.X, l.Area.Y, l.Area.Width, l.Area.Height);
-            photos.Add(new PhotoEntry(l.Name, file, l.Center.X, l.Center.Y, l.Size.Width, l.Size.Height, l.Rotation, crop, mask, paints, HiddenEntry(l), l.MirroredX ? true : null, l.MirroredY ? true : null));
+            photos.Add(new PhotoEntry(l.Name, file, l.Center.X, l.Center.Y, l.Size.Width, l.Size.Height, l.Rotation, crop, mask, paints, HiddenEntry(l), l.MirroredX ? true : null, l.MirroredY ? true : null,
+                l.Brightness == 0 ? null : l.Brightness, l.Contrast == 0 ? null : l.Contrast));
         }
 
-        var version = state.Layers.Any(l => l is DrawingLayer d && (d.Strokes.Any(s => s.Color2 != null) || d.Fills.Any(f => f is AreaFill { Gradient: not null }))) ? 10
+        var version = state.Layers.Any(l => l is PhotoLayer { IsAdjusted: true }) ? 11
+            : state.Layers.Any(l => l is DrawingLayer d &&(d.Strokes.Any(s => s.Color2 != null) || d.Fills.Any(f => f is AreaFill { Gradient: not null }))) ? 10
             : state.Layers.Any(l => l is BoxLayer { Shape: BoxShape.ShoutBox } or BoxLayer { TextGradient: true }
                 || l is BoxLayer b && b.Warp != TextWarp.None) ? 9
             : state.Layers.Any(l => l.IsMirrored || l is BoxLayer { TextOutlineWidth: > 0 } or BoxLayer { ShadowDistance: > 0 }) ? 8
@@ -228,6 +231,8 @@ public static class CanvasFile
                     Hidden = p.Hidden == true,
                     MirroredX = p.MirroredX == true,
                     MirroredY = p.MirroredY == true,
+                    Brightness = PhotoLayer.ClampAdjustment(p.Brightness ?? 0),
+                    Contrast = PhotoLayer.ClampAdjustment(p.Contrast ?? 0),
                     Original = photo.Original,
                     Cutout = p.Crop == null && mask == null && paints.IsEmpty ? null : new PhotoCutout(photo.Source, area, mask, paints),
                 });

@@ -793,6 +793,11 @@ public partial class MainWindow : Window
     private void Rulers_Click(object sender, RoutedEventArgs e) => ToggleRulers();
     private void FullScreen_Click(object sender, RoutedEventArgs e) => ToggleFullScreen();
 
+    // A slider shows each step at once; letting go of it, or of the arrow keys, makes one undo step.
+    private void Adjustment_Done(object sender, RoutedEventArgs e) => Active?.FinishAdjusting();
+
+    private void Adjustment_Reset(object sender, RoutedEventArgs e) => Active?.ResetAdjustments();
+
     // How the window was before going full screen, to go back to.
     private (WindowState State, WindowStyle Style, ResizeMode Resize)? _beforeFullScreen;
 

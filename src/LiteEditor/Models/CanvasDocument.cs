@@ -569,6 +569,34 @@ public sealed class CanvasDocument : INotifyPropertyChanged
         set { if (IsEdit(value, LayerRotation)) UpdateTarget(t => t with { Rotation = Layer.NormalizeAngle(value) }); }
     }
 
+    /// <summary>Shown at once while a slider is dragged; <see cref="FinishAdjusting"/> makes one undo step of it.</summary>
+    public int PhotoBrightness
+    {
+        get => TargetPhoto?.Brightness ?? 0;
+        set => AdjustPhoto(p => p with { Brightness = PhotoLayer.ClampAdjustment(value) });
+    }
+
+    /// <summary>Shown at once while a slider is dragged; <see cref="FinishAdjusting"/> makes one undo step of it.</summary>
+    public int PhotoContrast
+    {
+        get => TargetPhoto?.Contrast ?? 0;
+        set => AdjustPhoto(p => p with { Contrast = PhotoLayer.ClampAdjustment(value) });
+    }
+
+    private void AdjustPhoto(Func<PhotoLayer, PhotoLayer> change)
+    {
+        if (TargetPhoto is not { } photo) return;
+        var changed = change(photo);
+        if (changed.Brightness != photo.Brightness || changed.Contrast != photo.Contrast) Preview(WithLayer(changed));
+    }
+
+    public void FinishAdjusting() => Commit();
+
+    public void ResetAdjustments()
+    {
+        if (TargetPhoto is { IsAdjusted: true } photo) Apply(WithLayer(photo with { Brightness = 0, Contrast = 0 }));
+    }
+
     // ---- Properties for the box panel ----
 
     private void UpdateBox(Func<BoxLayer, BoxLayer> change, bool commit = true)
