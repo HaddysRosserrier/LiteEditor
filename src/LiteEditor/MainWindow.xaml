@@ -337,6 +337,9 @@
         <Border Grid.Row="3" Grid.ColumnSpan="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="8,3">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding HasActive, Converter={StaticResource VisibleIf}}">
+                    <Button x:Name="FullScreenButton" Style="{StaticResource BarButton}" Padding="8,4" Click="FullScreen_Click" ToolTip="Full screen (F11)">
+                        <TextBlock x:Name="FullScreenIcon" Style="{StaticResource Icon}" FontSize="11" Text="&#xE740;" />
+                    </Button>
                     <Button x:Name="RulersButton" Style="{StaticResource BarButton}" Padding="8,4" Content="Rulers" Click="Rulers_Click" ToolTip="Show or hide rulers and guides (Ctrl+R)" />
                     <Button Style="{StaticResource BarButton}" Padding="8,4" Click="ZoomOut_Click" ToolTip="Zoom out (Ctrl+-)">
                         <TextBlock Style="{StaticResource Icon}" FontSize="11" Text="&#xE738;" />

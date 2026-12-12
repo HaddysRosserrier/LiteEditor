@@ -66,6 +66,7 @@ The icon is `src/LiteEditor/Assets/LiteEditor.svg`. `LiteEditor.ico` next to it 
 | Line photos up | They snap to canvas edges and centre, to each other, and to guides. Hold Ctrl to place them freely |
 | Add a guide | Drag from the top or left ruler. Drag it back onto the ruler to remove it |
 | Show or hide rulers and guides | Ctrl+R |
+| Full screen | F11, or the button at the bottom right. F11 again goes back |
 | Rotate | Drag the blue dot (Shift for 15Â° steps), type an angle, or R / Shift+R for 90Â° |
 | Mirror | X mirrors left to right, Shift+X top to bottom, or use the two mirror buttons in the toolbar. A photo that fills the canvas takes everything drawn over it along. Text stays readable: a box mirrors its shape and where its tail points |
 | Merge layers | Select a layer and press Merge under Layers (Ctrl+M) to flatten it into the one under it, for instance pen lines or smudges on a mask layer into the photo, so that they move, resize and turn together. Repeat to merge more. Text, boxes and lines in it can no longer be changed on their own afterwards, and Ctrl+Z takes it back |

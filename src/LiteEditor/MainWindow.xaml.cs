@@ -787,6 +787,33 @@ public partial class MainWindow : Window
     private void ActualSize_Click(object sender, RoutedEventArgs e) => Surface.ZoomToActualSize();
     private void FitView_Click(object sender, RoutedEventArgs e) => Surface.FitToWindow();
     private void Rulers_Click(object sender, RoutedEventArgs e) => ToggleRulers();
+    private void FullScreen_Click(object sender, RoutedEventArgs e) => ToggleFullScreen();
+
+    // How the window was before going full screen, to go back to.
+    private (WindowState State, WindowStyle Style, ResizeMode Resize)? _beforeFullScreen;
+
+    internal bool IsFullScreen => _beforeFullScreen != null;
+
+    /// <summary>Fills the whole screen, over the taskbar and without a title bar, or goes back.</summary>
+    internal void ToggleFullScreen()
+    {
+        if (_beforeFullScreen is { } before)
+        {
+            _beforeFullScreen = null;
+            (WindowStyle, ResizeMode) = (before.Style, before.Resize);
+            WindowState = before.State;
+        }
+        else
+        {
+            _beforeFullScreen = (WindowState, WindowStyle, ResizeMode);
+            // Not maximized first: Windows only covers the taskbar when it maximizes a window that has no border.
+            WindowState = WindowState.Normal;
+            (WindowStyle, ResizeMode) = (WindowStyle.None, ResizeMode.NoResize);
+            WindowState = WindowState.Maximized;
+        }
+        FullScreenIcon.Text = IsFullScreen ? "" : "";
+        FullScreenButton.ToolTip = IsFullScreen ? "Leave full screen (F11)" : "Full screen (F11)";
+    }
 
     private void ToggleRulers()
     {
@@ -1071,6 +1098,7 @@ public partial class MainWindow : Window
             (ModifierKeys.None or shift, Key.Down) => Nudge(0, 1),
 
             (ctrl, Key.R) => Do(ToggleRulers),
+            (ModifierKeys.None, Key.F11) => Do(ToggleFullScreen),
             (ctrl, Key.D0 or Key.NumPad0) => Do(Surface.FitToWindow),
             (ctrl, Key.D1 or Key.NumPad1) => Do(Surface.ZoomToActualSize),
             (ctrl or (ctrl | shift), Key.OemPlus or Key.Add) => Do(() => Surface.ZoomBy(1.25)),
