@@ -1,4 +1,4 @@
-﻿<Window x:Class="LiteEditor.MainWindow"
+<Window x:Class="LiteEditor.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:LiteEditor.Controls"
@@ -168,7 +168,7 @@
             </Button>
 
             <Button x:Name="LeaveFullScreenButton" DockPanel.Dock="Right" Style="{StaticResource BarButton}" Margin="6,0,0,0" Click="FullScreen_Click"
-                    Visibility="Collapsed" ToolTip="Leave full screen (F11)" AutomationProperties.Name="Leave full screen">
+                    Visibility="Collapsed" ToolTip="Leave full screen (F11 or Esc)" AutomationProperties.Name="Leave full screen">
                 <TextBlock Style="{StaticResource Icon}" Text="&#xE73F;" />
             </Button>
             <Button DockPanel.Dock="Right" Style="{StaticResource AccentButton}" Focusable="False" Content="Export"
@@ -322,7 +322,7 @@
                                 <TextBox Text="{Binding LayerY}" AutomationProperties.Name="Top" />
                             </StackPanel>
                             <StackPanel Margin="0,0,8,0">
-                                <TextBlock Style="{StaticResource FieldLabel}" Text="Rotation (Â°)" />
+                                <TextBlock Style="{StaticResource FieldLabel}" Text="Rotation (°)" />
                                 <TextBox Text="{Binding LayerRotation}" AutomationProperties.Name="Rotation" />
                             </StackPanel>
                         </UniformGrid>

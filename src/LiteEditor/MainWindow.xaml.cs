@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.IO;
 using System.Runtime.InteropServices;
 using System.Windows;
@@ -160,7 +160,7 @@ public partial class MainWindow : Window
         var loaded = new List<T>();
         if (files.Length == 0) return loaded;
 
-        Workspace.Status = files.Length == 1 ? $"Opening {Path.GetFileName(files[0])}â€¦" : $"Opening {files.Length} filesâ€¦";
+        Workspace.Status = files.Length == 1 ? $"Opening {Path.GetFileName(files[0])}…" : $"Opening {files.Length} files…";
         var problems = new List<string>();
         foreach (var file in files)
         {
@@ -585,17 +585,17 @@ public partial class MainWindow : Window
         {
             if (FindPreset(state) is { IsCustom: true } template && template.Describes(state))
             {
-                if (MessageBox.Show(this, $"Remove the template â€œ{template.Name}â€? Canvases made from it are not changed.",
+                if (MessageBox.Show(this, $"Remove the template “{template.Name}”? Canvases made from it are not changed.",
                         "LiteEditor", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
                 Presets.Remove(template);
-                Workspace.Status = $"Removed the template â€œ{template.Name}â€.";
+                Workspace.Status = $"Removed the template “{template.Name}”.";
             }
             else
             {
                 var dialog = new SaveTemplateWindow(Presets, state) { Owner = this };
                 if (dialog.ShowDialog() != true) return;
                 Presets.Save(dialog.TemplateName, state);
-                Workspace.Status = $"Saved the template â€œ{dialog.TemplateName}â€.";
+                Workspace.Status = $"Saved the template “{dialog.TemplateName}”.";
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -697,7 +697,7 @@ public partial class MainWindow : Window
 
         document.MarkExported(state);
         var (w, h) = CanvasRenderer.OutputSize(state, options.Scale);
-        Workspace.Status = $"Exported {path} ({w} Ã— {h} px, {new FileInfo(path).Length / 1048576.0:0.0} MB)";
+        Workspace.Status = $"Exported {path} ({w} × {h} px, {new FileInfo(path).Length / 1048576.0:0.0} MB)";
     }
 
     /// <summary>Writes a file in the background. One at a time, so an older save can never overwrite a newer one.</summary>
@@ -707,7 +707,7 @@ public partial class MainWindow : Window
         await _writeLock.WaitAsync();
         try
         {
-            Workspace.Status = $"Saving {Path.GetFileName(path)}â€¦";
+            Workspace.Status = $"Saving {Path.GetFileName(path)}…";
             await CanvasRenderer.RunInBackground(write);
             return true;
         }
@@ -741,7 +741,7 @@ public partial class MainWindow : Window
         if (!document.HasUnsavedWork) return true;
 
         Workspace.Active = document;
-        var answer = MessageBox.Show(this, $"Save â€œ{document.Name}â€ before closing?", "LiteEditor",
+        var answer = MessageBox.Show(this, $"Save “{document.Name}” before closing?", "LiteEditor",
             MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, MessageBoxResult.Yes);
         if (answer == MessageBoxResult.No) return true;
 
@@ -815,7 +815,7 @@ public partial class MainWindow : Window
             (WindowStyle, ResizeMode) = (WindowStyle.None, ResizeMode.NoResize);
             WindowState = WindowState.Maximized;
         }
-        FullScreenIcon.Text = IsFullScreen ? "îœ¿" : "î€";
+        FullScreenIcon.Text = IsFullScreen ? "" : "";
         FullScreenButton.ToolTip = IsFullScreen ? "Leave full screen (F11)" : "Full screen (F11)";
         // Full screen is for drawing: the canvas, the tools and their settings, without the tabs, status bar or layers.
         var shown = IsFullScreen ? Visibility.Collapsed : Visibility.Visible;
@@ -835,7 +835,7 @@ public partial class MainWindow : Window
 
     private void UpdateView()
     {
-        Title = Active is { } document ? $"{document.Name} â€“ LiteEditor" : "LiteEditor";
+        Title = Active is { } document ? $"{document.Name} – LiteEditor" : "LiteEditor";
         ZoomText.Content = $"{Surface.DisplayZoom:0%}";
         UpdateTemplateControls();
 
