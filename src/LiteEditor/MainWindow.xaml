@@ -232,7 +232,7 @@
         </StackPanel>
 
         <!-- Side panel -->
-        <Border Grid.Row="2" Grid.Column="1" Width="248" BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,0,0"
+        <Border x:Name="SideBorder" Grid.Row="2" Grid.Column="1" Width="248" BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,0,0"
                 Visibility="{Binding HasActive, Converter={StaticResource VisibleIf}}">
             <!-- The layers are docked at the bottom, apart from the settings above them, so that they stay
                  where they are while the settings change with what is selected. -->
@@ -319,8 +319,9 @@
                                     IsEnabled="{Binding TargetPhoto.IsAdjusted, FallbackValue=False}" />
                         </StackPanel>
                         <controls:BoxPanel x:Name="BoxPanel" Done="PanelChoice_Done" Visibility="{Binding HasTargetBox, Converter={StaticResource VisibleIf}}" />
-                        <TextBlock Style="{StaticResource Muted}" FontSize="12" Visibility="{Binding HasTargetMask, Converter={StaticResource VisibleIf}}"
-                                   Text="{x:Static app:Tips.MaskHelp}" />
+                        <Border Visibility="{Binding HasTargetMask, Converter={StaticResource VisibleIf}}">
+                            <TextBlock Style="{StaticResource Help}" Text="{x:Static app:Tips.MaskHelp}" />
+                        </Border>
                         <StackPanel Visibility="{Binding HasMovableTarget, Converter={StaticResource VisibleIf}}">
                         <UniformGrid Columns="2" Margin="0,0,-8,0">
                             <StackPanel Margin="0,0,8,10">
@@ -344,7 +345,7 @@
                                 <TextBox Text="{Binding LayerRotation}" AutomationProperties.Name="Rotation" />
                             </StackPanel>
                         </UniformGrid>
-                        <TextBlock Style="{StaticResource Muted}" FontSize="12" Margin="0,14,0,0"
+                        <TextBlock Style="{StaticResource Help}" Margin="0,14,0,0"
                                    Text="Drag from a ruler to add a guide. Things snap to guides and to each other; hold Ctrl to place them freely." />
                         </StackPanel>
                     </StackPanel>

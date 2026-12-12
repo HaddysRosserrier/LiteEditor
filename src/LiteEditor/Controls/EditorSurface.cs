@@ -464,10 +464,17 @@ public sealed class EditorSurface : FrameworkElement
     // A pen on the canvas comes straight from Windows through PenInput, without the mouse.
 
     /// <param name="pressure">From 0 to 1, or null when the pen does not tell.</param>
-    internal void PenDown(Point point, int clickCount, float? pressure = null)
+    /// <param name="eraserEnd">The pen's eraser touched down: the pen or brush erases until it lifts.</param>
+    internal void PenDown(Point point, int clickCount, float? pressure = null, bool eraserEnd = false)
     {
         Focus();
         _pointer = point;
+        _erasingWithEnd = eraserEnd && Tool switch
+        {
+            PenTool { Erasing: false } pen => Swap(() => pen.Erasing = true, () => pen.Erasing = false),
+            BrushTool { Mode: not BrushMode.Erase } brush => Swap(brush.ToggleErasing, brush.ToggleErasing),
+            _ => false,
+        };
         if (Keyboard.IsKeyDown(Key.Space)) BeginPan(point);
         else PointerDown(point, clickCount, Keyboard.Modifiers, pressure);
         DrawMarker();
@@ -491,10 +498,26 @@ public sealed class EditorSurface : FrameworkElement
     internal void PenUp(bool cancelled)
     {
         EndDrag(commit: !cancelled, Document);
+        if (_erasingWithEnd)
+        {
+            _erasingWithEnd = false;
+            _undoEraserEnd?.Invoke();
+        }
         // Like the pen's own pointer, the brush outline goes once the stroke is drawn. A pen that
         // hovers brings it back as it moves.
         _pointer = null;
         DrawMarker();
+    }
+
+    // Set while the pen's eraser end is down, with what puts the tool back afterwards.
+    private bool _erasingWithEnd;
+    private Action? _undoEraserEnd;
+
+    private bool Swap(Action now, Action after)
+    {
+        now();
+        _undoEraserEnd = after;
+        return true;
     }
 
     /// <summary>A pen is over the window, so drawing tools show no pointer; the mouse moving brings it back.</summary>

@@ -1,4 +1,5 @@
-﻿using System.Windows;
+using System.Collections.Immutable;
+using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
@@ -8,7 +9,8 @@ using LiteEditor.Models;
 
 namespace LiteEditor.Controls;
 
-public enum BrushMode { Paint, Smudge, Clone, Spray }
+/// <summary>What the brush does. Erase takes paint away from a mask layer as Paint puts it on.</summary>
+public enum BrushMode { Paint, Smudge, Clone, Spray, Erase }
 
 /// <summary>
 /// A round brush with an edge that fades as much as asked. It paints a colour, smudges colours along
@@ -66,6 +68,21 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
             _mode = value;
             Message = null;
             RaiseChanged();
+            WarmUp(); // erasing needs what lies under the mask, which is best rendered before the pen comes down
+        }
+    }
+
+    // The mode to go back to from erasing.
+    private BrushMode _beforeErasing = BrushMode.Paint;
+
+    /// <summary>Swaps between erasing and the mode used before it.</summary>
+    public void ToggleErasing()
+    {
+        if (Mode == BrushMode.Erase) Mode = _beforeErasing;
+        else
+        {
+            _beforeErasing = Mode;
+            Mode = BrushMode.Erase;
         }
     }
 
@@ -201,9 +218,20 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         /// over the picture and need nothing from it. Only smudge and clone work on what is shown.
         /// </summary>
         public required bool Clear;
+
+        /// <summary>For erasing: the canvas as it is under the mask, which shows where paint is taken away.</summary>
+        public BitmapSource? Below;
     }
 
     private bool NeedsCanvas => Mode is BrushMode.Smudge or BrushMode.Clone;
+
+    /// <summary>
+    /// The mask layer erasing works on: the selected one, or else the topmost that can be seen, as
+    /// that is where the brush paints. Null if there is none.
+    /// </summary>
+    private DrawingLayer? EraseTarget() =>
+        Document.SelectedLayer is DrawingLayer { IsMask: true } selected ? selected
+            : Document.State.Layers.OfType<DrawingLayer>().LastOrDefault(l => l is { IsMask: true, Hidden: false });
 
     // Painting runs on another thread, one step after another in the order they were asked for, so
     // that the pen is never held up: points keep coming in while earlier ones are still being painted.
@@ -243,6 +271,17 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
             return false;
         }
         if (!Document.State.Bounds.Contains(p)) return false;
+        if (Mode == BrushMode.Erase)
+        {
+            if (EraseTarget() == null)
+            {
+                Message = "Nothing to erase: brush paint goes on a mask layer, and there is none.";
+                RaiseChanged();
+                return false;
+            }
+            // Erasing works on the mask as it is, so the strokes before must be in it first.
+            if (_pending.Count > 0) Flush();
+        }
 
         Message = null;
         var canvas = _work = Prepare();
@@ -253,8 +292,8 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         var scale = ScaleFor(DownPressure);
         var start = canvas.CanvasToPixels.Transform(p);
         var mode = Mode;
-        // Paint is shown as it is painted the way the pen shows its line: drawn, not as pixels.
-        _vectorPreview = mode == BrushMode.Paint;
+        // Paint and erasing are shown as they are painted the way the pen shows its line: drawn, not as pixels.
+        _vectorPreview = mode is BrushMode.Paint or BrushMode.Erase;
         _path = _vectorPreview ? [p] : null;
         _scales = _vectorPreview ? [scale] : null;
         _pressed = null;
@@ -266,7 +305,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
             _painted.Clear();
             _travelled = 0;
             if (_along.Length != c.Pixels.Length) _along = new float[c.Pixels.Length];
-            if (mode == BrushMode.Paint) PaintAlong(c, start, start, _lastRadius, _lastRadius);
+            if (mode is BrushMode.Paint or BrushMode.Erase) PaintAlong(c, start, start, _lastRadius, _lastRadius);
             else if (mode == BrushMode.Spray) Spray(c, start, 1);
             else Dab(c, start);
         });
@@ -319,9 +358,11 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     /// <summary>The paint stroke so far as it will look.</summary>
     private Drawing CurrentPreview(List<Point> path)
     {
-        if (!VariesInSize) return PaintPreview(path, Color, Size, Fade);
+        // Erasing shows what lies under the mask, as strongly as the paint is taken away.
+        var (color, fill) = Mode == BrushMode.Erase && _work is { } canvas ? (Colors.Black, BelowBrush(canvas)) : (Color, null);
+        if (!VariesInSize) return PaintPreview(path, color, Size, Fade, fill);
         _pressed ??= new PressedPreview(Size, Fade);
-        return _pressed.Update(path, _scales!, Color);
+        return _pressed.Update(path, _scales!, color, fill);
     }
 
     /// <summary>
@@ -338,7 +379,8 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         private readonly List<Geometry>[] _kept = Enumerable.Range(0, Bands(size, fade).Length).Select(_ => new List<Geometry>()).ToArray();
         private int _keptUpTo; // the kept pieces cover points up to this one
 
-        public Drawing Update(IReadOnlyList<Point> path, IReadOnlyList<double> scales, Color color)
+        /// <param name="fill">If given, filled with this instead of <paramref name="color"/>.</param>
+        public Drawing Update(IReadOnlyList<Point> path, IReadOnlyList<double> scales, Color color, Brush? fill = null)
         {
             var radius = Math.Max(0.5, size / 2);
             while (path.Count - 1 - _keptUpTo > Stretch)
@@ -355,9 +397,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
                     foreach (var kept in _kept[b]) shape.Children.Add(kept);
                     shape.Children.Add(Piece(path, scales, _keptUpTo, path.Count - 1, radius, fade, _bands[b].Step));
                     shape.Freeze();
-                    var brush = new SolidColorBrush(Color.FromArgb((byte)Math.Round(255 * _bands[b].Alpha), color.R, color.G, color.B));
-                    brush.Freeze();
-                    dc.DrawGeometry(brush, null, shape);
+                    dc.DrawGeometry(BandBrush(color, fill, _bands[b].Alpha), null, shape);
                 }
             group.Freeze();
             return group;
@@ -428,7 +468,31 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     /// it costs no more than a pen line. The soft edge is a few lines inside each other, each a little
     /// narrower and as see-through as <see cref="Weight"/> asks there; together they fade like the brush.
     /// </summary>
-    internal static Drawing PaintPreview(IReadOnlyList<Point> path, Color color, double size, double fade)
+    /// <summary>One band's colour, or <paramref name="fill"/> if given, as opaque as the band is.</summary>
+    [ThreadStatic] private static Brush? _bandFill;
+    [ThreadStatic] private static Dictionary<double, Brush>? _bandBrushesStore;
+    private static Dictionary<double, Brush> _bandBrushes { get => _bandBrushesStore ??= []; set => _bandBrushesStore = value; }
+
+    private static Brush BandBrush(Color color, Brush? fill, double alpha)
+    {
+        Brush brush;
+        if (fill != null)
+        {
+            // The same few bands every frame: made once for each, so the picture under them is not copied again.
+            if (!ReferenceEquals(_bandFill, fill)) (_bandFill, _bandBrushes) = (fill, []);
+            if (_bandBrushes.TryGetValue(alpha, out var made)) return made;
+            brush = fill.CloneCurrentValue();
+            brush.Opacity = alpha;
+            brush.Freeze();
+            return _bandBrushes[alpha] = brush;
+        }
+        else brush = new SolidColorBrush(Color.FromArgb((byte)Math.Round(255 * alpha), color.R, color.G, color.B));
+        brush.Freeze();
+        return brush;
+    }
+
+    /// <param name="fill">If given, the stroke shows this instead of <paramref name="color"/>.</param>
+    internal static Drawing PaintPreview(IReadOnlyList<Point> path, Color color, double size, double fade, Brush? fill = null)
     {
         var line = new StreamGeometry();
         using (var c = line.Open())
@@ -448,7 +512,13 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
             foreach (var (step, alpha) in Bands(size, fade))
             {
                 var outer = 1 - edge * step;
-                var pen = PenStroke.CreatePen(Color.FromArgb((byte)Math.Round(255 * alpha), color.R, color.G, color.B), 2 * radius * outer);
+                var pen = new Pen(BandBrush(color, fill, alpha), 2 * radius * outer)
+                {
+                    StartLineCap = PenLineCap.Round,
+                    EndLineCap = PenLineCap.Round,
+                    LineJoin = PenLineJoin.Round,
+                };
+                pen.Freeze();
                 dc.DrawGeometry(null, pen, line);
             }
         group.Freeze();
@@ -463,7 +533,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     private bool MoveTo(Work canvas, Point p, double radius)
     {
         _dabRadius = radius;
-        if (Mode == BrushMode.Paint)
+        if (Mode is BrushMode.Paint or BrushMode.Erase)
         {
             if ((p - _lastDab).Length < 0.5) return false;
             PaintAlong(canvas, _lastDab, p, _lastRadius, radius);
@@ -501,6 +571,11 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
 
         // Finished on the painting thread after the stroke's last points. The patch is then made on
         // yet another thread, so that the next stroke can be painted while it is compressed.
+        if (Mode == BrushMode.Erase)
+        {
+            FinishErasing(canvas, cancelled);
+            return;
+        }
         var gradient = PaintsGradient && !cancelled;
         var color = Color;
         Func<int, Color>? paint = !UsesColor ? null : gradient ? GradientAt : _ => color;
@@ -524,6 +599,100 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
             job.ContinueWith(_ => dispatcher.BeginInvoke(DispatcherPriority.Background, ApplyFinished), TaskScheduler.Default);
         }
         RaiseChanged();
+    }
+
+    /// <summary>
+    /// Ends a stroke of the eraser. How much it takes away at each pixel is copied on the painting
+    /// thread; on another, every fill and brush stroke of the mask under it loses that much, and the
+    /// result goes into the mask in turn with the other strokes, as one undo step.
+    /// </summary>
+    private void FinishErasing(Work canvas, bool cancelled)
+    {
+        var mask = Document.State.Layers.Find(l => l.Id == canvas.MaskId) as DrawingLayer;
+        var fills = mask?.Fills;
+        (byte[] Cover, Int32Rect Dirty)? taken = null;
+        var finished = Paint(canvas, c =>
+        {
+            var dirty = _dirty;
+            _dirty = Int32Rect.Empty;
+            if (dirty.IsEmpty) return;
+            var cover = new byte[dirty.Width * dirty.Height];
+            for (var y = 0; y < dirty.Height; y++)
+            {
+                var row = (dirty.Y + y) * c.Width + dirty.X;
+                c.Cover.AsSpan(row, dirty.Width).CopyTo(cover.AsSpan(y * dirty.Width));
+                c.Cover.AsSpan(row, dirty.Width).Clear();
+            }
+            if (!cancelled) taken = (cover, dirty);
+        });
+        var preview = _path is { } path && !cancelled ? CurrentPreview(path) : null;
+        (_path, _scales, _pressed) = (null, null, null);
+        if (!cancelled && mask != null && fills != null)
+        {
+            var (area, resolution) = (canvas.Area, canvas.Resolution);
+            var erased = finished.ContinueWith(_ => taken is { } t ? Erased(fills, t.Cover, t.Dirty, area, resolution) : fills, TaskScheduler.Default);
+            var job = erased.ContinueWith(_ => (ImagePatch?)null, TaskScheduler.Default);
+            _pending.Enqueue(new Pending(canvas, job, preview, erased, fills));
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            job.ContinueWith(_ => dispatcher.BeginInvoke(DispatcherPriority.Background, ApplyFinished), TaskScheduler.Default);
+        }
+        RaiseChanged();
+    }
+
+    /// <summary>
+    /// The mask's fills and brush strokes with paint taken away where the eraser went: as much as
+    /// <paramref name="cover"/> says, from 0 for none to 255 for all. Fills with nothing left go.
+    /// </summary>
+    /// <param name="cover">For the pixels of <paramref name="dirty"/>, row by row.</param>
+    /// <param name="area">Where the work's pixels lie, in the mask's coordinates.</param>
+    internal static ImmutableList<AreaItem> Erased(ImmutableList<AreaItem> fills, byte[] cover, Int32Rect dirty, Rect area, double resolution)
+    {
+        var result = fills;
+        for (var n = fills.Count - 1; n >= 0; n--)
+        {
+            var fill = fills[n];
+            var (w, h) = (fill.PixelWidth, fill.PixelHeight);
+            // Where the fill lies among the work's pixels.
+            var left = (fill.Area.X - area.X) * resolution;
+            var top = (fill.Area.Y - area.Y) * resolution;
+            var (scaleX, scaleY) = (fill.Area.Width / w * resolution, fill.Area.Height / h * resolution);
+            if (left + w * scaleX <= dirty.X || top + h * scaleY <= dirty.Y || left >= dirty.X + dirty.Width || top >= dirty.Y + dirty.Height) continue;
+
+            uint[]? pixels = null;
+            for (var fy = 0; fy < h; fy++)
+            {
+                var y = (int)Math.Floor(top + (fy + 0.5) * scaleY) - dirty.Y;
+                if (y < 0 || y >= dirty.Height) continue;
+                for (var fx = 0; fx < w; fx++)
+                {
+                    var x = (int)Math.Floor(left + (fx + 0.5) * scaleX) - dirty.X;
+                    if (x < 0 || x >= dirty.Width) continue;
+                    var taken = cover[y * dirty.Width + x];
+                    if (taken == 0) continue;
+                    if (pixels == null)
+                    {
+                        pixels = new uint[w * h];
+                        fill.Image.CopyPixels(pixels, w * 4, 0);
+                    }
+                    var p = pixels[fy * w + fx];
+                    if (p == 0) continue;
+                    // Premultiplied, so every channel goes down together.
+                    var keep = 255u - taken;
+                    uint Channel(int shift) => ((p >> shift & 255) * keep + 127) / 255;
+                    pixels[fy * w + fx] = Channel(24) << 24 | Channel(16) << 16 | Channel(8) << 8 | Channel(0);
+                }
+            }
+            if (pixels == null) continue;
+            if (Array.TrueForAll(pixels, p => p >> 24 == 0))
+            {
+                result = result.RemoveAt(n);
+                continue;
+            }
+            var patch = ImagePatch.FromPixels(pixels, w, h, fill.Area);
+            _ = patch.Image; // made now, rather than when it is first drawn
+            result = result.SetItem(n, patch);
+        }
+        return result;
     }
 
     /// <summary>
@@ -577,7 +746,9 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     }
 
     /// <summary>A finished stroke whose patch is still being made.</summary>
-    private sealed record Pending(Work Canvas, Task<ImagePatch?> Job, Drawing? Preview);
+    /// <param name="Erased">For a stroke of the eraser: the mask's fills once it has taken paint away from <paramref name="ErasedFrom"/>.</param>
+    private sealed record Pending(Work Canvas, Task<ImagePatch?> Job, Drawing? Preview,
+        Task<ImmutableList<AreaItem>>? Erased = null, ImmutableList<AreaItem>? ErasedFrom = null);
 
     private readonly Queue<Pending> _pending = new();
 
@@ -643,6 +814,16 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
 
     private void Apply(Pending finished)
     {
+        if (finished.Erased is { } erased)
+        {
+            finished.Job.Wait();
+            // Only onto the mask it was worked out from: it cannot have changed while the eraser was down.
+            if (Document.State.Layers.Find(l => l.Id == finished.Canvas.MaskId) is DrawingLayer erasedMask
+                && ReferenceEquals(erasedMask.Fills, finished.ErasedFrom) && erased.Result != erasedMask.Fills)
+                Document.Apply(Document.WithLayer(erasedMask with { Fills = erased.Result }));
+            // The canvas still holds the paint that was taken away, so it is made again for the next stroke.
+            return;
+        }
         if (finished.Job.Result is not { } patch) return;
         var canvas = finished.Canvas;
         var state = Document.State;
@@ -683,9 +864,11 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
     private Work Prepare()
     {
         var state = Document.State;
-        var selected = Document.SelectedLayer is DrawingLayer { IsMask: true } m ? m : null;
+        var erasing = Mode == BrushMode.Erase;
+        var selected = erasing ? EraseTarget() : Document.SelectedLayer is DrawingLayer { IsMask: true } m ? m : null;
         var clear = !NeedsCanvas;
-        if (_work is { } kept && ReferenceEquals(kept.State, state) && kept.Clear == clear && (selected == null ? kept.IsNew : kept.MaskId == selected.Id))
+        if (_work is { } kept && ReferenceEquals(kept.State, state) && kept.Clear == clear && (selected == null ? kept.IsNew : kept.MaskId == selected.Id)
+            && (!erasing || kept.Below != null))
             return kept;
 
         var mask = selected ?? Document.NewMask();
@@ -707,10 +890,32 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
 
         // A clear sheet stays clear between strokes, so it only has to follow the mask when the
         // document changes; nothing is rendered. Not while strokes still use it.
+        // Erasing shows what lies under the mask where it takes paint away.
+        BitmapSource? below = null;
+        if (erasing && selected != null)
+        {
+            // With the mask's pen lines, which this eraser leaves, so they stay in view while it works.
+            var under = state.Layers.GetRange(0, index - 1);
+            if (selected.Strokes.Count > 0) under = under.Add(selected with { Fills = [], Hidden = false });
+            // Erasing changes only the mask, so what lies under it is usually as it was last stroke.
+            if (_below is { } cached && cached.ToPixels == toPixels && cached.Width == width && cached.Height == height
+                && cached.Layers.Count == under.Count && cached.Layers.Zip(under).All(p => ReferenceEquals(p.First, p.Second)
+                    || p.First is DrawingLayer a && p.Second is DrawingLayer b && a == b) // the mask's lines, made afresh each time
+                && cached.Size == state.Bounds)
+                below = cached.Image;
+            else
+            {
+                below = BitmapSource.Create(width, height, 96, 96, PixelFormats.Pbgra32, null,
+                    CanvasRenderer.RenderPixels(state with { Layers = under }, toPixels, width, height), width * 4);
+                below.Freeze();
+                _below = (under, toPixels, width, height, state.Bounds, below);
+            }
+        }
+
         if (clear && _work is { Clear: true } sheet && sheet.Width == width && sheet.Height == height
             && sheet.CanvasToPixels == toPixels && _painting.IsCompleted && _pending.Count == 0)
         {
-            (sheet.State, sheet.MaskId, sheet.NewMask, sheet.IsNew) = (state, mask.Id, mask, selected == null);
+            (sheet.State, sheet.MaskId, sheet.NewMask, sheet.IsNew, sheet.Below) = (state, mask.Id, mask, selected == null, below);
             return sheet;
         }
 
@@ -722,8 +927,37 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
             State = state, MaskId = mask.Id, NewMask = mask, IsNew = selected == null,
             CanvasToPixels = toPixels, Area = area, Resolution = resolution, Width = width, Height = height,
             Pixels = pixels, Before = (uint[])pixels.Clone(), Cover = new byte[pixels.Length], Display = display,
-            Clear = clear,
+            Clear = clear, Below = below,
         };
+    }
+
+    // What lay under the mask when erasing last, kept while those layers stay as they are.
+    private (ImmutableList<Layer> Layers, Matrix ToPixels, int Width, int Height, Rect Size, BitmapSource Image)? _below;
+    private (BitmapSource Image, Matrix ToPixels, Brush Brush)? _belowBrush;
+
+    /// <summary>For erasing: a brush that paints what lies under the mask, in canvas coordinates.</summary>
+    private Brush? BelowBrush(Work canvas)
+    {
+        if (canvas.Below is not { } below) return null;
+        if (_belowBrush is { } b && b.Image == below && b.ToPixels == canvas.CanvasToPixels) return b.Brush;
+        var brush = MakeBelowBrush(canvas, below);
+        _belowBrush = (below, canvas.CanvasToPixels, brush);
+        return brush;
+    }
+
+    private static Brush MakeBelowBrush(Work canvas, BitmapSource below)
+    {
+        var toCanvas = canvas.CanvasToPixels;
+        toCanvas.Invert();
+        var brush = new ImageBrush(below)
+        {
+            ViewportUnits = BrushMappingMode.Absolute,
+            Viewport = new Rect(toCanvas.Transform(new Point()), toCanvas.Transform(new Point(canvas.Width, canvas.Height))),
+            Stretch = Stretch.Fill,
+        };
+        RenderOptions.SetCachingHint(brush, CachingHint.Cache); // keeps the picture on the graphics card between frames
+        brush.Freeze();
+        return brush;
     }
 
     private double Radius(Work canvas) => Math.Max(0.5, Size / 2 * canvas.Resolution * Document.State.Layers.Find(l => l.Id == canvas.MaskId) switch
@@ -832,6 +1066,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
         var line = to - from;
         var length2 = line.LengthSquared;
         var gradient = PaintsGradient;
+        var erasing = Mode == BrushMode.Erase; // only how much is taken away is kept, in Cover
         for (var y = top; y <= bottom; y++)
             for (var x = left; x <= right; x++)
             {
@@ -857,6 +1092,7 @@ public sealed class BrushTool(CanvasDocument document, BrushMode mode) : EditorT
                     _along[i] = (float)(_travelled + t * Math.Sqrt(length2));
                 }
                 canvas.Cover[i] = cover;
+                if (erasing) continue;
                 Unpack(canvas.Before[i], d);
                 var a = cover / 255f * opacity;
                 for (var ch = 0; ch < 4; ch++) d[ch] += (paint[ch] - d[ch]) * a;

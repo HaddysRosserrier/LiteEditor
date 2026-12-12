@@ -132,6 +132,19 @@ public sealed record PenStroke(Point[] Points, Color Color, double Width, Color?
         return (p - (a + ab * t)).Length;
     }
 
+    // The area each line covers, for erasing: only worked out for lines the eraser reaches.
+    private static readonly ConditionalWeakTable<PenStroke, Geometry> Outlines = [];
+
+    public Geometry Area => Outlines.GetValue(this, s => Outline(s.Points, s.Width));
+
+    /// <summary>The area a line through the points covers, as a shape.</summary>
+    public static Geometry Outline(IReadOnlyList<Point> points, double width)
+    {
+        var outline = CreateGeometry(points).GetWidenedPathGeometry(CreatePen(Colors.Black, width), 0.05, ToleranceType.Absolute);
+        outline.Freeze();
+        return outline;
+    }
+
     public static Pen CreatePen(Color color, double width)
     {
         var pen = new Pen(new SolidColorBrush(color), width)
@@ -166,6 +179,46 @@ public sealed record PenStroke(Point[] Points, Color Color, double Width, Color?
         geometry.Freeze();
         return geometry;
     }
+}
+
+/// <summary>
+/// A sweep of the eraser over a drawing: it hides what it passes over, of the first
+/// <paramref name="Strokes"/> lines and the first <paramref name="Fills"/> fills, which were there
+/// before it. What is drawn later is not erased. In drawing coordinates.
+/// </summary>
+public sealed record EraseStroke(Point[] Points, double Width, int Strokes, int Fills)
+{
+    private sealed record Made(Geometry Area, Geometry Hole, Rect Bounds);
+
+    // Worked out once for each sweep, which never changes.
+    private static readonly ConditionalWeakTable<EraseStroke, Made> Shapes = [];
+
+    // Far larger than any drawing, for "everything but the sweep".
+    private static readonly Rect Everywhere = new(-1e6, -1e6, 2e6, 2e6);
+
+    private Made Shape => Shapes.GetValue(this, e =>
+    {
+        // The sweep's outline without overlaps, so that with a frame around everything it makes the
+        // hole by itself: worked out here once, not by the renderer every time it draws.
+        var area = PenStroke.Outline(e.Points, e.Width).GetOutlinedPathGeometry(0.05, ToleranceType.Absolute);
+        area.Freeze();
+        var hole = new PathGeometry { FillRule = FillRule.EvenOdd };
+        hole.Figures.Add(new PathFigure(Everywhere.TopLeft,
+            [new PolyLineSegment([Everywhere.TopRight, Everywhere.BottomRight, Everywhere.BottomLeft], true)], true));
+        foreach (var figure in area.Figures) hole.Figures.Add(figure);
+        hole.Freeze();
+        return new Made(area, hole, area.Bounds);
+    });
+
+    /// <summary>What the eraser passed over.</summary>
+    public Geometry Area => Shape.Area;
+
+    /// <summary>Everything but what the eraser passed over, to clip what it erases to.</summary>
+    public Geometry Hole => Shape.Hole;
+
+    public Rect Bounds => Shape.Bounds;
+
+    public bool Erases(Point p) => Bounds.Contains(p) && Area.FillContains(p);
 }
 
 /// <summary>
@@ -334,28 +387,59 @@ public sealed record FillGradient(Color Color, Point From, Point To);
 /// <summary>Pixels changed by a stroke of the smudge or clone brush, stored as PNG.</summary>
 public sealed class ImagePatch : AreaItem
 {
-    private ImagePatch(byte[] png, int width, int height, Rect area) : base(area) =>
-        (Png, PixelWidth, PixelHeight) = (png, width, height);
+    private ImagePatch(byte[]? png, uint[]? pixels, int width, int height, Rect area) : base(area) =>
+        (_png, _pixels, PixelWidth, PixelHeight) = (png, pixels, width, height);
 
-    public byte[] Png { get; }
+    private byte[]? _png;
+    private uint[]? _pixels; // until encoded: a patch made while painting is drawn long before it is saved
+    private readonly object _encoding = new();
+
+    public byte[] Png
+    {
+        get
+        {
+            lock (_encoding)
+            {
+                if (_png == null)
+                {
+                    _png = PatchImage.Encode(_pixels!, PixelWidth, PixelHeight);
+                    _pixels = null;
+                }
+                return _png;
+            }
+        }
+    }
+
     public override int PixelWidth { get; }
     public override int PixelHeight { get; }
 
-    /// <param name="pixels">Premultiplied BGRA, as WPF's Pbgra32.</param>
-    public static ImagePatch FromPixels(uint[] pixels, int width, int height, Rect area) =>
-        new(PatchImage.Encode(pixels, width, height), width, height, area);
+    /// <param name="pixels">Premultiplied BGRA, as WPF's Pbgra32. Kept, so it must not change afterwards.</param>
+    public static ImagePatch FromPixels(uint[] pixels, int width, int height, Rect area)
+    {
+        var patch = new ImagePatch(null, pixels, width, height, area);
+        // Compressed meanwhile, on another thread, so that history does not hold the pixels themselves.
+        Task.Run(() => patch.Png);
+        return patch;
+    }
+
+    private uint[] Decoded()
+    {
+        lock (_encoding)
+            if (_pixels is { } pixels) return pixels;
+        return PatchImage.Decode(Png, PixelWidth, PixelHeight);
+    }
 
     /// <exception cref="System.IO.InvalidDataException">The data is not an image of the expected size.</exception>
     public static ImagePatch FromPng(byte[] png, int width, int height, Rect area)
     {
         PatchImage.Decode(png, width, height); // checked now, rather than when it is first drawn
-        return new ImagePatch(png, width, height, area);
+        return new ImagePatch(png, null, width, height, area);
     }
 
-    protected override byte[] CreateAlpha() => Array.ConvertAll(PatchImage.Decode(Png, PixelWidth, PixelHeight), p => (byte)(p >> 24));
+    protected override byte[] CreateAlpha() => Array.ConvertAll(Decoded(), p => (byte)(p >> 24));
 
     protected override BitmapSource CreateImage() =>
-        BitmapSource.Create(PixelWidth, PixelHeight, 96, 96, PixelFormats.Pbgra32, null, PatchImage.Decode(Png, PixelWidth, PixelHeight), PixelWidth * 4);
+        BitmapSource.Create(PixelWidth, PixelHeight, 96, 96, PixelFormats.Pbgra32, null, Decoded(), PixelWidth * 4);
 }
 
 /// <summary>
@@ -375,6 +459,9 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
     /// Filled areas and brushed pixels, in the order they were made. All of them are drawn below the lines.
     /// </summary>
     public ImmutableList<AreaItem> Fills { get; init; } = [];
+
+    /// <summary>Sweeps of the eraser, in the order they were made. Each hides what was drawn before it.</summary>
+    public ImmutableList<EraseStroke> Erasures { get; init; } = [];
 
     /// <summary>The middle of the content, in drawing coordinates.</summary>
     public Point Origin { get; init; }
@@ -456,17 +543,110 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
     }
 
     /// <summary>
-    /// Removes the lines within reach of a point and the fill under it. Returns null if nothing is
-    /// left, except for a mask layer, which stays even when empty.
+    /// Erases what lies under a sweep of the eraser through canvas points, as wide as
+    /// <paramref name="canvasWidth"/>. The same drawing if the sweep does not reach anything on it.
     /// </summary>
-    public DrawingLayer? Erased(Point canvasPoint, double canvasReach)
+    public DrawingLayer WithErasure(IEnumerable<Point> canvasPoints, double canvasWidth)
     {
-        var p = ToDrawing(canvasPoint);
-        var reach = canvasReach / Scale;
-        var strokes = Strokes.RemoveAll(s => s.IsWithin(p, reach));
-        var fills = Fills.RemoveAll(f => f.Covers(p));
-        return strokes.Count == Strokes.Count && fills.Count == Fills.Count ? this : Rebuilt(strokes, fills);
+        var m = DrawingToCanvas;
+        m.Invert();
+        var points = canvasPoints.Select(p => m.Transform(p)).Select(p => new Point(Math.Round(p.X, 2), Math.Round(p.Y, 2))).ToArray();
+        if (points.Length == 0) return this;
+        var erasure = new EraseStroke(points, Math.Round(canvasWidth / Scale, 3), Strokes.Count, 0); // pen lines only: brush paint has its own eraser
+        return Reaches(erasure) ? this with { Erasures = Erasures.Add(erasure) } : this;
     }
+
+    // Whether a sweep comes near anything it erases.
+    private bool Reaches(EraseStroke e)
+    {
+        for (var i = 0; i < e.Strokes; i++) if (Strokes[i].Bounds.IntersectsWith(e.Bounds)) return true;
+        for (var i = 0; i < e.Fills; i++) if (Fills[i].Area.IntersectsWith(e.Bounds)) return true;
+        return false;
+    }
+
+    /// <summary>
+    /// After erasing: takes away lines that sweeps since <paramref name="since"/> erased completely,
+    /// and sweeps left with nothing to erase, so files do not keep what cannot be seen. Returns null
+    /// if nothing is left, except for a mask layer, which stays even when empty.
+    /// </summary>
+    public DrawingLayer? Tidied(int since)
+    {
+        if (Erasures.Count <= since) return this;
+        var gone = new List<int>();
+        var tiny = 0.25 / (Scale * Scale); // a quarter of a canvas pixel
+        for (var i = 0; i < Strokes.Count; i++)
+        {
+            var stroke = Strokes[i];
+            // Only lines the latest sweeps reach can have been erased completely just now.
+            if (!Erasures.Skip(since).Any(e => e.Strokes > i && e.Bounds.IntersectsWith(stroke.Bounds))) continue;
+            var holes = Erasures.Where(e => e.Strokes > i && e.Bounds.IntersectsWith(stroke.Bounds));
+            Geometry left = stroke.Area;
+            foreach (var h in holes)
+            {
+                left = Geometry.Combine(left, h.Area, GeometryCombineMode.Exclude, null, 0.05, ToleranceType.Absolute);
+                if (left.IsEmpty()) break;
+            }
+            if (left.IsEmpty() || left.GetArea(0.05, ToleranceType.Absolute) < tiny) gone.Add(i);
+        }
+
+        var fills = BakedFills();
+        if (gone.Count == 0 && fills == Fills) return this;
+
+        ImmutableList<PenStroke> strokes = [.. Strokes.Where((_, i) => !gone.Contains(i))];
+        // The sweeps still erase the same lines, now counted without the ones taken away. Fills
+        // have the erasing in their pixels now.
+        var erasures = Erasures.Select(e => e with
+        {
+            Strokes = e.Strokes - gone.Count(i => i < e.Strokes),
+            Fills = fills == Fills ? e.Fills : 0,
+        }).ToList();
+        var drawing = this with { Strokes = strokes, Fills = fills, Erasures = [.. erasures] };
+        drawing = drawing with { Erasures = drawing.Erasures.RemoveAll(e => !drawing.Reaches(e)) };
+        return drawing.Rebuilt(strokes, fills);
+    }
+
+    /// <summary>
+    /// Filled areas and brushed pixels with what the eraser went over cleared from their pixels, so
+    /// they no longer need the sweeps to be drawn: a drawing erased many times stays quick to show.
+    /// Fills erased completely go. The same list if no sweep reaches a fill.
+    /// </summary>
+    private ImmutableList<AreaItem> BakedFills()
+    {
+        var fills = Fills;
+        for (var i = Fills.Count - 1; i >= 0; i--)
+        {
+            var fill = Fills[i];
+            var holes = Erasures.Where(e => e.Fills > i && e.Bounds.IntersectsWith(fill.Area)).ToList();
+            if (holes.Count == 0) continue;
+            var (width, height) = (fill.PixelWidth, fill.PixelHeight);
+            var visual = new DrawingVisual();
+            using (var dc = visual.RenderOpen())
+            {
+                var m = Matrix.Identity;
+                m.Translate(-fill.Area.X, -fill.Area.Y);
+                m.Scale(width / fill.Area.Width, height / fill.Area.Height);
+                dc.PushTransform(new MatrixTransform(m));
+                foreach (var h in holes) dc.PushClip(h.Hole);
+                dc.DrawImage(fill.Image, fill.Area);
+            }
+            var target = new RenderTargetBitmap(width, height, 96, 96, PixelFormats.Pbgra32);
+            target.Render(visual);
+            var pixels = new uint[width * height];
+            target.CopyPixels(pixels, width * 4, 0);
+            if (Array.TrueForAll(pixels, p => p >> 24 == 0))
+            {
+                fills = fills.RemoveAt(i);
+                continue;
+            }
+            var baked = ImagePatch.FromPixels(pixels, width, height, fill.Area);
+            _ = baked.Image; // made now, on whichever thread tidies up, rather than when it is first drawn
+            fills = fills.SetItem(i, baked);
+        }
+        return fills;
+    }
+
+    private bool IsErased(Point drawingPoint, int index, bool fill) =>
+        Erasures.Any(e => (fill ? e.Fills : e.Strokes) > index && e.Erases(drawingPoint));
 
     /// <summary>
     /// Fits the layer around new content, keeping everything where it is on the canvas. Returns null
@@ -499,7 +679,7 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
     {
         var p = ToDrawing(canvasPoint);
         for (var i = Strokes.Count - 1; i >= 0; i--)
-            if (Strokes[i].DistanceTo(p) <= Strokes[i].Width / 2 + canvasReach / Scale) return i;
+            if (Strokes[i].DistanceTo(p) <= Strokes[i].Width / 2 + canvasReach / Scale && !IsErased(p, i, fill: false)) return i;
         return null;
     }
 
@@ -507,7 +687,7 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
     {
         var p = ToDrawing(canvasPoint);
         for (var i = Fills.Count - 1; i >= 0; i--)
-            if (Fills[i].Covers(p)) return i;
+            if (Fills[i].Covers(p) && !IsErased(p, i, fill: true)) return i;
         return null;
     }
 
@@ -540,8 +720,40 @@ public sealed record DrawingLayer(string Name, Point Center, Size Size, double R
     public void Draw(DrawingContext dc)
     {
         dc.PushTransform(new MatrixTransform(DrawingToCanvas));
-        foreach (var f in Fills) dc.DrawImage(f.Image, f.Area);
-        foreach (var s in Strokes) dc.DrawDrawing(s.Drawing);
+        for (var i = 0; i < Fills.Count; i++)
+        {
+            var holes = PushHoles(dc, Fills[i].Area, i, fill: true);
+            dc.DrawImage(Fills[i].Image, Fills[i].Area);
+            for (var k = 0; k < holes; k++) dc.Pop();
+        }
+        for (var i = 0; i < Strokes.Count; i++)
+        {
+            var holes = PushHoles(dc, Strokes[i].Bounds, i, fill: false);
+            dc.DrawDrawing(Strokes[i].Drawing);
+            for (var k = 0; k < holes; k++) dc.Pop();
+        }
         dc.Pop();
+    }
+
+    /// <summary>Clips to leave out each later sweep of the eraser that reaches the item. Returns how many to pop.</summary>
+    private int PushHoles(DrawingContext dc, Rect item, int index, bool fill)
+    {
+        var count = 0;
+        foreach (var e in Erasures)
+        {
+            if ((fill ? e.Fills : e.Strokes) <= index || !e.Bounds.IntersectsWith(item)) continue;
+            // A frame only just around both: the window's graphics card loses precision with a huge one
+            // and then erases nothing.
+            var frame = Rect.Union(item, e.Bounds);
+            frame.Inflate(4, 4);
+            var hole = new PathGeometry { FillRule = FillRule.EvenOdd };
+            hole.Figures.Add(new PathFigure(frame.TopLeft,
+                [new PolyLineSegment([frame.TopRight, frame.BottomRight, frame.BottomLeft], true)], true));
+            foreach (var figure in ((PathGeometry)e.Area).Figures) hole.Figures.Add(figure);
+            hole.Freeze();
+            dc.PushClip(hole);
+            count++;
+        }
+        return count;
     }
 }

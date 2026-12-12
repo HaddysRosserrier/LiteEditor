@@ -416,6 +416,26 @@ public partial class MainWindow : Window
         ToggleCanvasTool<PenTool>(d => new PenTool(d) { Erasing = erasing });
     }
 
+    /// <summary>
+    /// Swaps the open tool between drawing and its eraser: the brush's for the brush, the pen's for the
+    /// pen. With neither open, picks up the pen's eraser.
+    /// </summary>
+    internal void ToggleEraser()
+    {
+        switch (Surface.Tool)
+        {
+            case BrushTool brush:
+                brush.ToggleErasing();
+                break;
+            case PenTool pen:
+                pen.Erasing = !pen.Erasing;
+                break;
+            default:
+                TogglePen(erasing: true);
+                break;
+        }
+    }
+
     private void Brush_Click(object sender, RoutedEventArgs e) => ToggleBrush(BrushMode.Paint);
     private void Smudge_Click(object sender, RoutedEventArgs e) => ToggleBrush(BrushMode.Smudge);
     private void Clone_Click(object sender, RoutedEventArgs e) => ToggleBrush(BrushMode.Clone);
@@ -529,7 +549,7 @@ public partial class MainWindow : Window
         BrushPanel.Visibility = If(Surface.Tool is BrushTool);
         MainPanel.Visibility = If(Surface.Tool == null);
         // Picking another layer would end a crop or a selection with the wand.
-        LayersPanel.Visibility = If(Surface.Tool is not PhotoTool && !IsFullScreen);
+        LayersPanel.Visibility = If(Surface.Tool is not PhotoTool);
 
         UpdateToolButtons();
     }
@@ -802,6 +822,9 @@ public partial class MainWindow : Window
 
     internal bool IsFullScreen => _beforeFullScreen != null;
 
+    // The side panel's width, and in full screen.
+    private const double PanelWidth = 248, CompactPanelWidth = 224;
+
     /// <summary>Fills the whole screen, over the taskbar and without a title bar, or goes back.</summary>
     internal void ToggleFullScreen()
     {
@@ -821,11 +844,13 @@ public partial class MainWindow : Window
         }
         FullScreenIcon.Text = IsFullScreen ? "" : "";
         FullScreenButton.ToolTip = IsFullScreen ? "Leave full screen (F11)" : "Full screen (F11)";
-        // Full screen is for drawing: the canvas, the tools and their settings, without the tabs, status bar or layers.
+        // Full screen is for drawing: the canvas, the tools, their settings and the layers, without the
+        // tabs, the status bar or the descriptions, in a narrower panel.
         var shown = IsFullScreen ? Visibility.Collapsed : Visibility.Visible;
         TabStrip.Visibility = shown;
         StatusBar.Visibility = shown;
-        LayersPanel.Visibility = Surface.Tool is not PhotoTool ? shown : Visibility.Collapsed;
+        Compact.SetIsOn(SideBorder, IsFullScreen);
+        SideBorder.Width = IsFullScreen ? CompactPanelWidth : PanelWidth;
         LeaveFullScreenButton.Visibility = IsFullScreen ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -1037,7 +1062,7 @@ public partial class MainWindow : Window
     private Func<Task>? Run(Shortcut shortcut) => shortcut switch
     {
         Shortcut.Pen => Do(() => TogglePen(erasing: false)),
-        Shortcut.Erase => Do(() => TogglePen(erasing: true)),
+        Shortcut.Erase => Do(ToggleEraser),
         Shortcut.Brush => Do(() => ToggleBrush(BrushMode.Paint)),
         Shortcut.Fill => Do(ToggleBucket),
         Shortcut.Smudge => Do(() => ToggleBrush(BrushMode.Smudge)),

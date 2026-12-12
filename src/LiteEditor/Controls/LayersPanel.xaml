@@ -26,7 +26,7 @@
             <TextBlock Style="{StaticResource Heading}" Text="Layers" Margin="0" />
         </DockPanel>
 
-        <TextBlock x:Name="EmptyText" DockPanel.Dock="Top" Style="{StaticResource Muted}" FontSize="12" Margin="16,0,16,12"
+        <TextBlock x:Name="EmptyText" DockPanel.Dock="Top" Style="{StaticResource Help}" Margin="16,0,16,12"
                    Text="Nothing on this canvas yet." Visibility="Collapsed" />
         <ScrollViewer x:Name="ListScroller" VerticalScrollBarVisibility="Auto" Focusable="False" Padding="16,0,16,12">
         <Grid>

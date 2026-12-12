@@ -4,7 +4,7 @@
              xmlns:controls="clr-namespace:LiteEditor.Controls">
     <StackPanel Margin="16">
         <TextBlock Style="{StaticResource Heading}" Text="Fill bucket" />
-        <TextBlock x:Name="IntroText" Style="{StaticResource Muted}"
+        <TextBlock x:Name="IntroText" Style="{StaticResource Help}"
                    Text="Click to fill: the background, a box, a pen line, a shape closed in by pen lines, or an area of similar colour in a photo. Alt-click, or I, takes a colour from the canvas." />
 
         <TextBlock Style="{StaticResource FieldLabel}" Text="Colour" Margin="0,14,0,3" />
@@ -26,7 +26,7 @@
         <TextBlock x:Name="MessageText" Style="{StaticResource Muted}" Margin="0,10,0,0" MinHeight="18" />
 
         <Button Content="Done" Margin="0,8,0,0" Click="Done_Click" ToolTip="Enter" />
-        <TextBlock Style="{StaticResource Muted}" FontSize="12" Margin="0,18,0,0"
+        <TextBlock Style="{StaticResource Help}" Margin="0,18,0,0"
                    Text="Paint on a photo never changes the photo itself: undo takes it away again, and it moves along with the photo. With a mask layer selected, everything is filled on the mask instead, and the layers underneath stay exactly as they are." />
     </StackPanel>
 </UserControl>

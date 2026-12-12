@@ -116,12 +116,76 @@ public class BrushTests
         Assert.Null(Bucket.FillAsync(document, new Point(10, 10), Colors.Yellow, 10, 2).Result);
         Assert.Equal(2, Mask(document).Fills.Count);
 
-        // The pen's eraser takes the whole stroke away.
-        var eraser = new PenTool(document) { Erasing = true };
-        eraser.PointerDown(new Point(130, 50), Matrix.Identity, ModifierKeys.None, 1);
-        eraser.PointerUp(cancelled: false);
-        Assert.IsType<AreaFill>(Assert.Single(Mask(document).Fills));
+        // The pen's eraser is for pen lines and leaves brushed paint alone.
+        var smudged = PixelAt(document.State, 130, 50);
+        Assert.NotEqual(Blue, smudged);
+        var pen = new PenTool(document) { Erasing = true };
+        pen.Width = 8;
+        pen.PointerDown(new Point(130, 50), Matrix.Identity, ModifierKeys.None, 1);
+        pen.PointerUp(cancelled: false);
+        pen.Flush();
+        Assert.Equal(smudged, PixelAt(document.State, 130, 50));
+
+        // The brush's eraser takes it away where it goes, and leaves the rest.
+        var before = PixelAt(document.State, 110, 50);
+        Stroke(new BrushTool(document, BrushMode.Erase) { Size = 8, Fade = 0 }, new Point(130, 50));
+        Assert.Equal(2, Mask(document).Fills.Count);
         Assert.Equal(Blue, PixelAt(document.State, 130, 50));
+        Assert.Equal(before, PixelAt(document.State, 110, 50));
+        document.Undo();
+        Assert.Equal(smudged, PixelAt(document.State, 130, 50)); // one undo step
+    }
+
+    [Fact]
+    public void Erasing_with_a_soft_brush_fades_paint_out_towards_the_edge()
+    {
+        var document = RedAndBlue();
+        Stroke(new BrushTool(document, BrushMode.Paint) { Color = Colors.Lime, Size = 60, Fade = 0 }, new(20, 50), new(180, 50));
+        var painted = Pixels(CanvasRenderer.Render(document.State, 1));
+        Assert.Equal(0xFF00FF00u, painted[50 * 200 + 100]);
+
+        var eraser = new BrushTool(document, BrushMode.Erase) { Size = 40, Fade = 1 };
+        Stroke(eraser, new Point(100, 50));
+        var middle = PixelAt(document.State, 100, 50);
+        var edge = PixelAt(document.State, 116, 50);
+        Assert.True((middle >> 8 & 255) < 40, $"the middle is gone: {middle:X8}");
+        Assert.True((edge >> 8 & 255) > (middle >> 8 & 255) + 60, $"the edge keeps some: {edge:X8}");
+        Assert.Equal(0xFF00FF00u, PixelAt(document.State, 140, 50)); // outside
+
+        // Rubbing everything out takes the stroke away.
+        Stroke(new BrushTool(document, BrushMode.Erase) { Size = 120, Fade = 0 },
+            new(0, 50), new(50, 50), new(100, 50), new(150, 50), new(200, 50));
+        Assert.Empty(Mask(document).Fills);
+        Assert.Equal(Red, PixelAt(document.State, 20, 50));
+    }
+
+    [Fact]
+    public void The_pen_eraser_still_erases_lines_after_brushing_selects_a_mask()
+    {
+        var document = RedAndBlue();
+        var pen = new PenTool(document) { Color = Colors.Black, Width = 6 };
+        pen.PointerDown(new Point(20, 80), Matrix.Identity, ModifierKeys.None, 1);
+        pen.PointerMove(new Point(180, 80), Matrix.Identity, ModifierKeys.None);
+        pen.PointerUp(cancelled: false);
+        Stroke(new BrushTool(document, BrushMode.Paint) { Color = Colors.Lime, Size = 10 }, new Point(100, 20));
+        Assert.True(document.SelectedLayer is DrawingLayer { IsMask: true });
+
+        pen.Erasing = true;
+        pen.Width = 20;
+        pen.PointerDown(new Point(100, 80), Matrix.Identity, ModifierKeys.None, 1);
+        pen.PointerUp(cancelled: false);
+        pen.Flush();
+        Assert.Equal(Blue, PixelAt(document.State, 100, 80));
+        Assert.Equal(0xFF000000u, PixelAt(document.State, 40, 80));
+    }
+
+    [Fact]
+    public void Erasing_with_no_mask_says_so()
+    {
+        var document = RedAndBlue();
+        var tool = new BrushTool(document, BrushMode.Erase) { Size = 10 };
+        Assert.False(tool.PointerDown(new Point(50, 50), Matrix.Identity, ModifierKeys.None, 1));
+        Assert.NotNull(tool.Message);
     }
 
     [Fact]

@@ -1,4 +1,4 @@
-﻿using System.IO;
+using System.IO;
 using System.Text.Json;
 using System.Windows.Input;
 
@@ -109,7 +109,7 @@ public static class Tips
     public static string Hide => $"Hide ({K(Shortcut.Hide)})";
     public static string Show => $"Show ({K(Shortcut.Hide)})";
     public static string PenDraw => $"Draw lines ({K(Shortcut.Pen)})";
-    public static string PenErase => $"Remove whole lines and filled areas from the selected drawing or mask layer ({K(Shortcut.Erase)})";
+    public static string PenErase => $"Rub out pen lines the eraser passes over. {K(Shortcut.Erase)} or the pen's eraser end swaps between drawing and erasing, in the brush too";
     public static string WandClick => $"Click a colour to select it ({K(Shortcut.Brush)} switches)";
     public static string WandBrush => $"Paint the selection by hand ({K(Shortcut.Brush)} switches)";
     public static string BrushPaint => $"Paint with a colour ({K(Shortcut.Brush)})";

@@ -46,6 +46,8 @@ internal sealed class PenInput
         public int ButtonChangeType;
     }
 
+    private const uint PEN_FLAG_INVERTED = 0x2, PEN_FLAG_ERASER = 0x4;
+
     [StructLayout(LayoutKind.Sequential)]
     private struct PenInfo
     {
@@ -140,7 +142,10 @@ internal sealed class PenInput
                     _pen = id;
                     _isPen = type == PT_PEN;
                     if (_isPen) _surface.PenNear();
-                    _surface.PenDown(at, ClickCount(down.Time, at), _isPen && GetPointerPenInfo(id, out var pressed) ? PressureOf(pressed) : null);
+                    var penInfo = _isPen && GetPointerPenInfo(id, out var pressed) ? pressed : (PenInfo?)null;
+                    // The pen turned over, or its eraser button held: the tool's eraser for this stroke.
+                    var eraserEnd = penInfo is { } info && (info.Flags & (PEN_FLAG_INVERTED | PEN_FLAG_ERASER)) != 0;
+                    _surface.PenDown(at, ClickCount(down.Time, at), penInfo is { } p ? PressureOf(p) : null, eraserEnd);
                     handled = true;
                     break;
 

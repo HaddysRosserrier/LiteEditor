@@ -27,6 +27,7 @@ public class MaskTests
         pen.PointerDown(points[0], Matrix.Identity, ModifierKeys.None, 1);
         foreach (var p in points[1..]) pen.PointerMove(p, Matrix.Identity, ModifierKeys.None);
         pen.PointerUp(cancelled: false);
+        pen.Flush(); // as the window does before anything reads the document
     }
 
     /// <summary>A 200 × 200 canvas that is one photo: red on the left half, blue on the right.</summary>
@@ -68,6 +69,7 @@ public class MaskTests
 
         // Erasing everything leaves an empty mask, ready for more.
         var eraser = new PenTool(document) { Erasing = true };
+        eraser.Width = 200;
         Draw(eraser, new Point(100, 50));
         Assert.Empty(Mask(document).Strokes);
         Assert.Same(source, ((PhotoLayer)document.State.Layers[0]).Source);
@@ -85,17 +87,18 @@ public class MaskTests
         Draw(pen, new(150, 20), new(150, 180)); // crosses it, on the mask
 
         pen.Erasing = true;
+        pen.Width = 200; // enough to take both lines completely
         Draw(pen, new Point(150, 100));
         Assert.Empty(Mask(document).Strokes);
         Assert.Single(document.State.Layers.OfType<DrawingLayer>().Single(d => !d.IsMask).Strokes);
 
-        // With nothing selected it erases drawings, but never mask layers.
+        // With nothing selected it erases whatever can be seen, on drawings and masks alike.
         pen.Erasing = false;
         Draw(pen, new(150, 20), new(150, 180));
         document.Select(null);
         pen.Erasing = true;
-        Draw(pen, new Point(150, 100));
-        Assert.Single(Mask(document).Strokes);
+        Draw(pen, new Point(10, 100), new Point(290, 100));
+        Assert.Empty(Mask(document).Strokes);
         Assert.DoesNotContain(document.State.Layers, l => l is DrawingLayer { IsMask: false });
     }
 

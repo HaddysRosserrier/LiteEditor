@@ -25,10 +25,11 @@ public static class CanvasFile
     // version 7 thought and shout bubbles, dashed outlines and curved tails, and version 8 mirrored
     // photos and drawings and outlined or shadowed text, and version 9 shout boxes and bent or
     // gradient text, and version 10 pen lines, brush strokes and filled areas that blend from one
-    // colour to another, and version 11 photo brightness and contrast.
+    // colour to another, and version 11 photo brightness and contrast, and version 12 the eraser
+    // rubbing out parts of drawings.
     // Each canvas is written as the lowest version that can hold it, so that older copies can open as
     // much as possible.
-    private const int CurrentVersion = 11;
+    private const int CurrentVersion = 12;
     private const string LayoutEntry = "canvas.json";
 
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
@@ -68,7 +69,12 @@ public static class CanvasFile
     private sealed record DrawingEntry(
         int Index, string Name, double CenterX, double CenterY, double Width, double Height, double Rotation,
         double OriginX, double OriginY, double BaseWidth, double BaseHeight, StrokeEntry[] Strokes, FillEntry[] Fills,
-        bool? Hidden = null, bool? Mask = null, bool? MirroredX = null, bool? MirroredY = null);
+        bool? Hidden = null, bool? Mask = null, bool? MirroredX = null, bool? MirroredY = null, EraseEntry[]? Erasures = null);
+
+    /// <param name="Points">x and y of each point, one after the other.</param>
+    /// <param name="Strokes">How many of the drawing's first lines it erases from.</param>
+    /// <param name="Fills">How many of the drawing's first fills it erases from.</param>
+    private sealed record EraseEntry(double Width, double[] Points, int Strokes, int Fills);
 
     /// <param name="Points">x and y of each point, one after the other.</param>
     /// <param name="Color2">The colour the line blends to by its end, if it has one.</param>
@@ -136,7 +142,8 @@ public static class CanvasFile
                     f.Area.X, f.Area.Y, f.Area.Width, f.Area.Height, true),
                 _ => throw new NotSupportedException(),
             })],
-            HiddenEntry(d), d.IsMask ? true : null, d.MirroredX ? true : null, d.MirroredY ? true : null)).ToArray();
+            HiddenEntry(d), d.IsMask ? true : null, d.MirroredX ? true : null, d.MirroredY ? true : null,
+            d.Erasures.IsEmpty ? null : [.. d.Erasures.Select(e => new EraseEntry(e.Width, [.. e.Points.SelectMany(p => new[] { p.X, p.Y })], e.Strokes, e.Fills))])).ToArray();
 
         foreach (var l in state.Layers.OfType<PhotoLayer>())
         {
@@ -155,8 +162,9 @@ public static class CanvasFile
                 l.Brightness == 0 ? null : l.Brightness, l.Contrast == 0 ? null : l.Contrast));
         }
 
-        var version = state.Layers.Any(l => l is PhotoLayer { IsAdjusted: true }) ? 11
-            : state.Layers.Any(l => l is DrawingLayer d &&(d.Strokes.Any(s => s.Color2 != null) || d.Fills.Any(f => f is AreaFill { Gradient: not null }))) ? 10
+        var version = state.Layers.Any(l => l is DrawingLayer { Erasures.IsEmpty: false }) ? 12
+            : state.Layers.Any(l => l is PhotoLayer { IsAdjusted: true }) ? 11
+            : state.Layers.Any(l => l is DrawingLayer d && (d.Strokes.Any(s => s.Color2 != null) || d.Fills.Any(f => f is AreaFill { Gradient: not null }))) ? 10
             : state.Layers.Any(l => l is BoxLayer { Shape: BoxShape.ShoutBox } or BoxLayer { TextGradient: true }
                 || l is BoxLayer b && b.Warp != TextWarp.None) ? 9
             : state.Layers.Any(l => l.IsMirrored || l is BoxLayer { TextOutlineWidth: > 0 } or BoxLayer { ShadowDistance: > 0 }) ? 8
@@ -311,6 +319,8 @@ public static class CanvasFile
         if (!(d.Width > 0 && d.Height > 0 && d.BaseWidth > 0 && d.BaseHeight > 0)
             || d.Strokes.Any(s => !(s.Width > 0) || s.Points.Length < 2 || s.Points.Length % 2 != 0)
             || d.Fills.Any(f => !(f.Width > 0 && f.Height > 0) || (f.Color2 == null) != (f.GradientLine == null) || f.GradientLine is { Length: not 4 })
+            || (d.Erasures ?? []).Any(e => !(e.Width > 0) || e.Points.Length < 2 || e.Points.Length % 2 != 0
+                || e.Strokes < 0 || e.Strokes > d.Strokes.Length || e.Fills < 0 || e.Fills > d.Fills.Length)
             || (d.Strokes.Length + d.Fills.Length == 0 && d.Mask != true)) throw Damaged(); // only a mask layer can be empty
 
         return new DrawingLayer(d.Name, new Point(d.CenterX, d.CenterY), new Size(d.Width, d.Height), d.Rotation)
@@ -328,6 +338,8 @@ public static class CanvasFile
                 : new AreaFill(ToColor(f.Color), readMask(f.Mask, f.MaskWidth, f.MaskHeight), new Rect(f.X, f.Y, f.Width, f.Height),
                     f.Color2 == null || f.GradientLine is not { } line ? null
                         : new FillGradient(ToColor(f.Color2), new Point(line[0], line[1]), new Point(line[2], line[3]))))],
+            Erasures = [.. (d.Erasures ?? []).Select(e => new EraseStroke(
+                [.. Enumerable.Range(0, e.Points.Length / 2).Select(i => new Point(e.Points[2 * i], e.Points[2 * i + 1]))], e.Width, e.Strokes, e.Fills))],
         };
     }
 

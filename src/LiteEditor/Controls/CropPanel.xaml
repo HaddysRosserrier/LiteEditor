@@ -13,7 +13,7 @@
             <Button Content="Cancel" Margin="0,0,8,0" Click="Cancel_Click" ToolTip="Esc" />
             <Button Style="{StaticResource AccentButton}" Content="Crop" Padding="12,6" Margin="0,0,8,0" Click="Apply_Click" ToolTip="Enter" />
         </UniformGrid>
-        <TextBlock Style="{StaticResource Muted}" FontSize="12" Margin="0,18,0,0"
+        <TextBlock Style="{StaticResource Help}" Margin="0,18,0,0"
                    Text="Drag the frame, its edges or its corners. Hold Shift to keep its shape. Cropping hides the rest of the photo and never deletes it, so you can come back and change it." />
     </StackPanel>
 </UserControl>

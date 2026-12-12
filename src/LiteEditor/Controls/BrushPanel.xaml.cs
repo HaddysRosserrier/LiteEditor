@@ -1,4 +1,4 @@
-﻿using System.ComponentModel;
+using System.ComponentModel;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -58,6 +58,7 @@ public partial class BrushPanel : UserControl
         SmudgeButton.IsChecked = tool.Mode == BrushMode.Smudge;
         CloneButton.IsChecked = tool.Mode == BrushMode.Clone;
         SprayButton.IsChecked = tool.Mode == BrushMode.Spray;
+        EraseButton.IsChecked = tool.Mode == BrushMode.Erase;
         ColorBox.Color = tool.Color; // it can also come from the canvas or the palette keys
         Color2Box.Color = tool.Color2;
         GradientBox.IsChecked = tool.Gradient;
@@ -88,13 +89,14 @@ public partial class BrushPanel : UserControl
             BrushMode.Paint => Tips.BrushHelp,
             BrushMode.Smudge => "Drag over the canvas to smear colours, like a finger in wet paint.",
             BrushMode.Spray => "Hold the button down to spray specks of colour; the longer you hold still, the thicker it gets. Lower hardness gathers more specks in the middle.",
+            BrushMode.Erase => "Drag over paint on the mask to take it away. Hardness softens the edge and pen pressure the size, as when painting. With no mask selected, the top visible mask is erased.",
             _ => "Alt-click a spot to copy from, then paint where it should go. The copy follows the brush; Alt-click again for a new spot.",
         };
     }
 
     private void Mode_Click(object sender, RoutedEventArgs e)
     {
-        if (_tool != null) _tool.Mode = sender == SprayButton ? BrushMode.Spray : sender == CloneButton ? BrushMode.Clone : sender == SmudgeButton ? BrushMode.Smudge : BrushMode.Paint;
+        if (_tool != null) _tool.Mode = sender == EraseButton ? BrushMode.Erase : sender == SprayButton ? BrushMode.Spray : sender == CloneButton ? BrushMode.Clone : sender == SmudgeButton ? BrushMode.Smudge : BrushMode.Paint;
         _surface?.Focus();
     }
 

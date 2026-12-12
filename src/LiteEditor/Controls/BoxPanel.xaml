@@ -97,7 +97,7 @@
                       ToolTip="A tail that bends on its way to the speaker" />
         </WrapPanel>
 
-        <TextBlock Style="{StaticResource Muted}" FontSize="12" Margin="0,10,0,14"
+        <TextBlock Style="{StaticResource Help}" Margin="0,10,0,14"
                    Text="Double-click it on the canvas to edit the text. Drag a side to resize the box, or hold Shift on a corner to scale the text too." />
     </StackPanel>
 </UserControl>

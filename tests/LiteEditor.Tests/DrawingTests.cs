@@ -28,6 +28,7 @@ public class DrawingTests
         pen.PointerDown(points[0], Matrix.Identity, ModifierKeys.None, 1);
         foreach (var p in points[1..]) pen.PointerMove(p, Matrix.Identity, ModifierKeys.None);
         pen.PointerUp(cancelled: false);
+        pen.Flush(); // as the window does before anything reads the document
     }
 
     [Fact]
@@ -60,6 +61,7 @@ public class DrawingTests
         Assert.Equal(37, OnlyDrawing(document).Strokes.Count);
 
         pen.Erasing = true;
+        pen.Width = 10;
         pen.PointerDown(new(5, 150), Matrix.Identity, ModifierKeys.None, 1);
         var updates = 0;
         document.PropertyChanged += (_, _) => updates++;
@@ -67,7 +69,71 @@ public class DrawingTests
         Assert.Equal(1, updates);
         pen.PointerUp(cancelled: false);
 
-        Assert.Empty(document.State.Layers);
+        // Every line is cut where the eraser went, and the rest of each stays.
+        Assert.Equal(37, OnlyDrawing(document).Strokes.Count);
+        foreach (var x in new[] { 20, 200, 380 })
+        {
+            Assert.Equal(0xFFFFFFFF, PixelAt(document.State, x, 150));
+            Assert.Equal(Red, PixelAt(document.State, x, 100));
+            Assert.Equal(Red, PixelAt(document.State, x, 200));
+        }
+    }
+
+    [Fact]
+    public void A_long_sweep_erases_as_one_piece_would()
+    {
+        var document = Blank();
+        var pen = new PenTool(document) { Color = RedColor, Width = 30 };
+        Draw(pen, new(20, 150), new(380, 150));
+        pen.Erasing = true;
+        pen.Width = 12;
+        // Many points, so the sweep is kept in several pieces.
+        Draw(pen, [.. Enumerable.Range(0, 200).Select(i => new Point(30 + i * 1.7, 140 + 20 * Math.Sin(i / 15.0)))]);
+        Assert.True(OnlyDrawing(document).Erasures.Count > 3);
+        for (var i = 0; i < 200; i += 7)
+        {
+            var p = new Point(30 + i * 1.7, 140 + 20 * Math.Sin(i / 15.0));
+            if (p.Y is > 137 and < 163) Assert.Equal(0xFFFFFFFF, PixelAt(document.State, p.X, p.Y));
+        }
+        Assert.Equal(Red, PixelAt(document.State, 25, 150));
+    }
+
+    [Fact]
+    public void What_is_drawn_after_erasing_is_not_erased()
+    {
+        var document = Blank();
+        var pen = new PenTool(document) { Color = RedColor, Width = 6 };
+        Draw(pen, new(50, 100), new(350, 100));
+        pen.Erasing = true;
+        pen.Width = 40;
+        Draw(pen, new(200, 60), new(200, 140));
+        Assert.Equal(0xFFFFFFFF, PixelAt(document.State, 200, 100));
+
+        pen.Erasing = false;
+        Draw(pen, new(200, 80), new(200, 120)); // drawn again over the gap
+        Assert.Equal(Red, PixelAt(document.State, 200, 100));
+        Assert.Equal(White, PixelAt(document.State, 190, 100)); // still rubbed out beside it
+        // Picking the drawing works on what can be seen, not on what was rubbed out.
+        Assert.True(OnlyDrawing(document).Contains(new Point(200, 100)));
+        Assert.False(OnlyDrawing(document).Contains(new Point(186, 100)));
+    }
+
+    [Fact]
+    public void Erasing_survives_saving_as_version_12()
+    {
+        var document = Blank();
+        var pen = new PenTool(document) { Color = RedColor, Width = 8 };
+        Draw(pen, new(50, 100), new(350, 100));
+        pen.Erasing = true;
+        pen.Width = 20;
+        Draw(pen, new(150, 60), new(250, 140));
+
+        using var stream = new System.IO.MemoryStream();
+        CanvasFile.Save(document.State, stream);
+        using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Read, leaveOpen: true))
+            Assert.Contains("\"version\": 12", new System.IO.StreamReader(zip.GetEntry("canvas.json")!.Open()).ReadToEnd());
+        var loaded = CanvasFile.Load(stream);
+        Assert.Equal(Pixels(CanvasRenderer.Render(document.State, 1)), Pixels(CanvasRenderer.Render(loaded, 1)));
     }
 
     /// <summary>A closed square from (100,100) to (200,200), drawn with a black pen 4 pixels wide.</summary>
@@ -180,23 +246,36 @@ public class DrawingTests
     }
 
     [Fact]
-    public void Eraser_takes_whole_lines_in_one_undo_step_and_empty_drawings_go()
+    public void Eraser_rubs_out_what_it_passes_over_in_one_undo_step_and_what_it_covers_goes()
     {
         var document = Blank();
-        var pen = new PenTool(document) { Width = 4 };
+        var pen = new PenTool(document) { Color = RedColor, Width = 4 };
         Draw(pen, new(50, 50), new(150, 50));
         Draw(pen, new(50, 150), new(150, 150));
         Draw(pen, new(50, 250), new(150, 250));
 
         pen.Erasing = true;
+        pen.Width = 10;
         Draw(pen, new(100, 30), new(100, 170)); // one quick swipe across the first two
-        Assert.Single(OnlyDrawing(document).Strokes);
-        Assert.Equal(new Rect(48, 248, 104, 4), OnlyDrawing(document).Bounds);
+        Assert.Equal(3, OnlyDrawing(document).Strokes.Count);
+        Assert.Equal(0xFFFFFFFF, PixelAt(document.State, 100, 50));
+        Assert.Equal(0xFFFFFFFF, PixelAt(document.State, 100, 150));
+        Assert.Equal(Red, PixelAt(document.State, 80, 50));
+        Assert.Equal(Red, PixelAt(document.State, 100, 250));
 
         document.Undo();
-        Assert.Equal(3, OnlyDrawing(document).Strokes.Count);
+        Assert.Equal(Red, PixelAt(document.State, 100, 50));
         document.Redo();
-        Draw(pen, new Point(100, 250));
+
+        // A line rubbed out completely goes from the drawing.
+        pen.Width = 30;
+        Draw(pen, new(40, 250), new(160, 250));
+        Assert.Equal(2, OnlyDrawing(document).Strokes.Count);
+        Assert.Equal(new Rect(48, 48, 104, 104), OnlyDrawing(document).Bounds);
+
+        // And a drawing with nothing left goes too.
+        pen.Width = 200;
+        Draw(pen, new Point(100, 100));
         Assert.Empty(document.State.Layers);
     }
 

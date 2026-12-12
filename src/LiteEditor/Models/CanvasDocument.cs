@@ -110,6 +110,20 @@ public sealed class CanvasDocument : INotifyPropertyChanged
 
     public void Revert() => Preview(_committed);
 
+    /// <summary>
+    /// Swaps the recorded state for one that looks the same but was worked out afterwards, such as
+    /// erasing baked into pixels, without an undo step of its own. Does nothing, and returns false, if
+    /// anything has changed since <paramref name="from"/>.
+    /// </summary>
+    public bool Refine(CanvasState from, CanvasState to)
+    {
+        if (!ReferenceEquals(State, from) || !ReferenceEquals(_committed, from)) return false;
+        if (ReferenceEquals(_saved, from)) _saved = to;
+        State = _committed = to;
+        NotifyAll();
+        return true;
+    }
+
     public void Apply(CanvasState state)
     {
         State = state;

@@ -1,5 +1,6 @@
 <ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:app="clr-namespace:LiteEditor">
 
     <!-- Neutral greys, so the interface does not tint how photos are perceived. -->
     <SolidColorBrush x:Key="PanelBrush" Color="#1C1C1C" />
@@ -45,6 +46,16 @@
     <Style x:Key="Muted" TargetType="TextBlock">
         <Setter Property="Foreground" Value="{StaticResource MutedBrush}" />
         <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
+    <!-- How a tool or panel works. Left out of a compact panel, as in full screen. -->
+    <Style x:Key="Help" TargetType="TextBlock" BasedOn="{StaticResource Muted}">
+        <Setter Property="FontSize" Value="12" />
+        <Style.Triggers>
+            <Trigger Property="app:Compact.IsOn" Value="True">
+                <Setter Property="Visibility" Value="Collapsed" />
+            </Trigger>
+        </Style.Triggers>
     </Style>
 
     <Style x:Key="FieldLabel" TargetType="TextBlock" BasedOn="{StaticResource Muted}">
