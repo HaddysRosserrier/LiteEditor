@@ -17,7 +17,7 @@
     <ApplicationIcon>Assets\LiteEditor.ico</ApplicationIcon>
     <Product>LiteEditor</Product>
     <AssemblyTitle>LiteEditor</AssemblyTitle>
-    <Version>1.2.0</Version>
+    <Version>1.3.0</Version>
     <!-- Also runs on a newer .NET when the one it was built for is not installed. -->
     <RollForward>Major</RollForward>
     <!-- Compiled ahead when published, so that the first stroke, click or window does not wait for it. -->
