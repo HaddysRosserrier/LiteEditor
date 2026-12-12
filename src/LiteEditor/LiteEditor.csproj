@@ -27,4 +27,12 @@
     <InternalsVisibleTo Include="LiteEditor.Tests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!--
+      WPF's own pen and touch handling lags behind the pen on many tablets, and on some reports it
+      in the wrong place. Without it the pen comes in as the mouse, as in other drawing programs.
+    -->
+    <RuntimeHostConfigurationOption Include="Switch.System.Windows.Input.Stylus.DisableStylusAndTouchSupport" Value="true" />
+  </ItemGroup>
+
 </Project>

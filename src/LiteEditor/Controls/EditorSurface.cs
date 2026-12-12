@@ -462,7 +462,11 @@ public sealed class EditorSurface : FrameworkElement
         Point[] moves = [.. _moves];
         _moves.Clear();
         if (_drag == DragMode.Tool && Tool is { IsValid: true } tool)
+        {
+            // Photos under the stroke are scaled quickly while it is drawn, and sharply again once it stops.
+            DrawFastForNow();
             tool.PointerMoves(moves, ToolMatrix(tool), Keyboard.Modifiers & ModifierKeys.Shift);
+        }
     }
 
     /// <summary>

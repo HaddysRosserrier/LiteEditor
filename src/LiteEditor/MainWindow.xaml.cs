@@ -33,7 +33,11 @@ public partial class MainWindow : Window
             // Once it has been laid out, because a new tab does not have its full width yet.
             Dispatcher.BeginInvoke(() => { if (Active != null) Tabs.ScrollIntoView(Active); }, DispatcherPriority.Loaded);
         };
-        SourceInitialized += (_, _) => App.UseDarkTitleBar(this);
+        SourceInitialized += (_, _) =>
+        {
+            App.UseDarkTitleBar(this);
+            App.DrawWithPenAtOnce(this);
+        };
         ColorButton.PickFromCanvasRequested += (_, picked) => PickColor(picked);
         Surface.PickingChanged += (_, _) =>
         {

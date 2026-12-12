@@ -36,6 +36,23 @@ public partial class App : Application
         _ = DwmSetWindowAttribute(new WindowInteropHelper(window).EnsureHandle(), useImmersiveDarkMode, ref enabled, sizeof(int));
     }
 
+    /// <summary>
+    /// Makes a pen draw the moment it touches down. Otherwise Windows holds the click back to see
+    /// whether the pen is held still for a right-click, or flicked, and shows a ripple for each tap.
+    /// </summary>
+    public static void DrawWithPenAtOnce(Window window)
+    {
+        const int disablePressAndHold = 0x00000001;
+        const int disablePenTapFeedback = 0x00000008;
+        const int disablePenBarrelFeedback = 0x00000010;
+        const int disableFlicks = 0x00010000;
+        _ = SetProp(new WindowInteropHelper(window).EnsureHandle(), "MicrosoftTabletPenServiceProperty",
+            disablePressAndHold | disablePenTapFeedback | disablePenBarrelFeedback | disableFlicks);
+    }
+
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    private static extern bool SetProp(IntPtr window, string name, IntPtr data);
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr window, int attribute, ref int value, int size);
 }
